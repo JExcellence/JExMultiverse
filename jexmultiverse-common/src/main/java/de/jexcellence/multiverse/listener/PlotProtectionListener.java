@@ -4,6 +4,7 @@ import de.jexcellence.jextranslate.R18nManager;
 import de.jexcellence.multiverse.service.MultiverseService;
 import de.jexcellence.multiverse.service.PlotFlag;
 import de.jexcellence.multiverse.service.PlotService;
+import de.jexcellence.multiverse.database.entity.Plot;
 import org.bukkit.Location;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
@@ -153,10 +154,7 @@ public class PlotProtectionListener implements Listener {
 
         var plot = plots.getPlotAt(location).orElse(null);
         if (plot != null) {
-            if (plots.canBuild(player, plot)) return false;
-            warnDenied(player, "plot.protection.denied",
-                    Map.of("owner_name", plot.getOwnerName()));
-            return true;
+            return denyOnClaimedPlot(player, plot, location);
         }
 
         // Not claimed. Either an unclaimed plot interior, or road/border.
@@ -169,6 +167,18 @@ public class PlotProtectionListener implements Listener {
         if (mv.isRoadOrBorder(location)) {
             if (player.hasPermission("jexplots.bypass.roads")) return false;
             warnDenied(player, "plot.protection.road_denied", Map.of());
+            return true;
+        }
+        return false;
+    }
+
+    private boolean denyOnClaimedPlot(@NotNull Player player, @NotNull Plot plot, @NotNull Location location) {
+        if (!plots.canBuild(player, plot)) {
+            warnDenied(player, "plot.protection.denied", Map.of("owner_name", plot.getOwnerName()));
+            return true;
+        }
+        if (!plots.isInsideBuildArea(plot, location)) {
+            warnDenied(player, "plot.protection.outside_build_area", Map.of());
             return true;
         }
         return false;

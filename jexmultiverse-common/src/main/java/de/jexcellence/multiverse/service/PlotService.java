@@ -1,6 +1,7 @@
 package de.jexcellence.multiverse.service;
 
 import de.jexcellence.jexplatform.logging.JExLogger;
+import de.jexcellence.multiverse.api.PlotBounds;
 import de.jexcellence.multiverse.api.PlotCoord;
 import de.jexcellence.multiverse.database.entity.MemberRole;
 import de.jexcellence.multiverse.database.entity.Plot;
@@ -15,6 +16,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.OfflinePlayer;
+import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
@@ -69,6 +71,7 @@ public class PlotService {
     private final ConcurrentMap<Long, Map<UUID, MemberRole>> membersByPlot = new ConcurrentHashMap<>();
     /** Flag overrides per plot id (key → string value). Default flags aren't stored here. */
     private final ConcurrentMap<Long, Map<String, Boolean>> flagsByPlot = new ConcurrentHashMap<>();
+    private final PlotClaimGuard claimGuard = new PlotClaimGuard();
 
     public PlotService(@NotNull MultiverseService multiverseService,
                        @NotNull WorldFactory worldFactory,
@@ -283,6 +286,43 @@ public class PlotService {
         return roleOf(plot, player.getUniqueId()).orElse(null) == MemberRole.DENIED;
     }
 
+    /**
+     * Whether a location lies inside the plot's buildable area. Merged plots and plots without a build size are
+     * buildable across the whole cell.
+     */
+    public boolean isInsideBuildArea(@NotNull Plot plot, @NotNull Location location) {
+        if (plot.getBuildSize() == null || plot.getMergedGroupIdString() != null) {
+            return true;
+        }
+        return multiverseService.plotBounds(plot.getWorldName(), plot.getGridX(), plot.getGridZ())
+                .map(cell -> PlotBuildArea.contains(cell, plot.getBuildSize(), location.getBlockX(),
+                        location.getBlockZ()))
+                .orElse(true);
+    }
+
+    /** The buildable area of a plot, or the whole cell when the plot has no build size. */
+    public @NotNull Optional<PlotBounds> buildBounds(@NotNull Plot plot) {
+        return multiverseService.plotBounds(plot.getWorldName(), plot.getGridX(), plot.getGridZ())
+                .map(cell -> PlotBuildArea.bounds(cell, plot.getBuildSize()));
+    }
+
+    /**
+     * Sets the side length of the plot's buildable square, or null for the whole cell. Returns false for a size
+     * below 1 or when saving fails.
+     */
+    public @NotNull CompletableFuture<Boolean> setBuildSize(@NotNull Plot plot, @Nullable Integer buildSize) {
+        if (buildSize != null && buildSize < 1) {
+            return CompletableFuture.completedFuture(false);
+        }
+        var previous = plot.getBuildSize();
+        plot.setBuildSize(buildSize);
+        return savePlot(plot).thenApply(saved -> true).exceptionally(ex -> {
+            plot.setBuildSize(previous);
+            logger.error("Failed to set the build size of plot {}", plot.getId(), ex);
+            return false;
+        });
+    }
+
     /** Returns the plot at the given grid coordinates, or empty if unclaimed. */
     public @NotNull Optional<Plot> getPlot(@NotNull String worldName, int gridX, int gridZ) {
         return Optional.ofNullable(byCoord.get(new PlotCoord(worldName, gridX, gridZ)));
@@ -361,29 +401,53 @@ public class PlotService {
                                                              @NotNull Location location) {
         var coord = multiverseService.plotAt(location).orElse(null);
         if (coord == null) return CompletableFuture.completedFuture(Optional.empty());
-        if (byCoord.containsKey(coord)) return CompletableFuture.completedFuture(Optional.empty());
-        if (getOwnedPlots(player.getUniqueId()).size() >= getClaimLimit(player)) {
+        var owner = player.getUniqueId();
+        if (!claimGuard.reserveOwnerSlot(owner, () -> getOwnedPlots(owner).size(), getClaimLimit(player))) {
             return CompletableFuture.completedFuture(Optional.empty());
         }
+        return claimFor(owner, player.getName(), coord)
+                .whenComplete((result, failure) -> claimGuard.releaseOwnerSlot(owner));
+    }
 
+    /**
+     * Claims a plot cell for an owner chosen by another plugin, without the permission-based claim limit; the
+     * calling plugin owns that rule. Returns empty if the cell is claimed, a claim of it is in progress, or the
+     * claim fails.
+     */
+    public @NotNull CompletableFuture<Optional<Plot>> claimFor(@NotNull UUID owner,
+                                                                @NotNull String ownerName,
+                                                                @NotNull PlotCoord coord) {
+        if (!claimGuard.reserveCell(coord, byCoord::containsKey)) {
+            return CompletableFuture.completedFuture(Optional.empty());
+        }
         var plot = Plot.builder()
                 .worldName(coord.world())
                 .gridX(coord.gridX())
                 .gridZ(coord.gridZ())
-                .ownerUuid(player.getUniqueId())
-                .ownerName(player.getName())
+                .ownerUuid(owner)
+                .ownerName(ownerName)
                 .claimedAt(Instant.now())
                 .build();
         return plots.createAsync(plot).thenApply(saved -> {
             cachePlot(saved);
             applyClaimedWalls(saved);
-            logger.info("Player {} claimed plot {}/{},{}", player.getName(),
+            logger.info("Player {} claimed plot {}/{},{}", ownerName,
                     coord.world(), coord.gridX(), coord.gridZ());
             return Optional.of(saved);
         }).exceptionally(ex -> {
-            logger.error("Failed to claim plot for {}", player.getName(), ex);
-            return Optional.empty();
-        });
+            logger.error("Failed to claim plot for {}", ownerName, ex);
+            return Optional.<Plot>empty();
+        }).whenComplete((result, failure) -> claimGuard.releaseCell(coord));
+    }
+
+    /**
+     * Finds the unclaimed, unreserved cell closest to the grid origin of a plot world, searching ring by ring up
+     * to {@code maxRing}. The cell is not reserved: a claim of it can still lose to a faster claim and then
+     * returns empty, so callers search again.
+     */
+    public @NotNull Optional<PlotCoord> nextFreeCell(@NotNull String worldName, int maxRing) {
+        return PlotRings.nearestFree(worldName, maxRing,
+                coord -> byCoord.containsKey(coord) || claimGuard.isReserved(coord));
     }
 
     // ── Wall material helpers ───────────────────────────────────────────────────
@@ -415,7 +479,7 @@ public class PlotService {
         int plotSize = worldFactory.effectivePlotSize(mvWorld);
         int roadWidth = worldFactory.effectiveRoadWidth(mvWorld);
         var config = worldFactory.plotConfig();
-        var mergedIds = new java.util.HashSet<Long>();
+        var mergedIds = new HashSet<Long>();
         if (plot.getMergedGroupIdString() != null) {
             for (var p : getMergeGroup(plot)) {
                 if (p.getId() != plot.getId()) mergedIds.add(p.getId());
@@ -513,6 +577,17 @@ public class PlotService {
                                                          @NotNull MemberRole role) {
         var uuid = target.getUniqueId();
         var name = target.getName() != null ? target.getName() : uuid.toString().substring(0, 8);
+        return setMember(plot, uuid, name, role);
+    }
+
+    /**
+     * Adds (or updates) a member by id and display name, for callers off the main thread that must not look up
+     * an {@link OfflinePlayer}. Returns true on success.
+     */
+    public @NotNull CompletableFuture<Boolean> setMember(@NotNull Plot plot,
+                                                         @NotNull UUID uuid,
+                                                         @NotNull String name,
+                                                         @NotNull MemberRole role) {
         // Same pattern as setFlag - delete-then-create instead of update on a
         // detached entity, avoiding a class of Hibernate session lifecycle
         // errors that surface as "LogicalConnectionManagedImpl is closed".
@@ -615,7 +690,7 @@ public class PlotService {
      * Returns the plot adjacent to {@code plot} in the given facing direction,
      * or empty if no plot is claimed in that cell.
      */
-    public @NotNull Optional<Plot> getNeighbor(@NotNull Plot plot, @NotNull org.bukkit.block.BlockFace facing) {
+    public @NotNull Optional<Plot> getNeighbor(@NotNull Plot plot, @NotNull BlockFace facing) {
         return switch (facing) {
             case NORTH -> getPlot(plot.getWorldName(), plot.getGridX(), plot.getGridZ() - 1);
             case SOUTH -> getPlot(plot.getWorldName(), plot.getGridX(), plot.getGridZ() + 1);
@@ -638,7 +713,7 @@ public class PlotService {
      */
     public @NotNull CompletableFuture<MergeResult> merge(@NotNull Player actor,
                                                           @NotNull Plot plot,
-                                                          @NotNull org.bukkit.block.BlockFace facing) {
+                                                          @NotNull BlockFace facing) {
         var neighbor = getNeighbor(plot, facing).orElse(null);
         if (neighbor == null) return CompletableFuture.completedFuture(MergeResult.NO_NEIGHBOR);
         if (!PlotMergeOps.areAdjacent(plot, neighbor)) {

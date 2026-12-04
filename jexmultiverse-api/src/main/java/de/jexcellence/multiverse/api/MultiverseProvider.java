@@ -4,9 +4,11 @@ import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -232,7 +234,7 @@ public interface MultiverseProvider {
      * @return plot ownership snapshot, or empty
      * @since 3.2.0
      */
-    @NotNull java.util.Optional<PlotOwnership> plotOwnership(@NotNull Location location);
+    @NotNull Optional<PlotOwnership> plotOwnership(@NotNull Location location);
 
     /**
      * Returns whether the player is permitted to modify blocks at the given
@@ -244,7 +246,7 @@ public interface MultiverseProvider {
      *
      * @since 3.2.0
      */
-    boolean canBuild(@NotNull org.bukkit.entity.Player player, @NotNull Location location);
+    boolean canBuild(@NotNull Player player, @NotNull Location location);
 
     /**
      * Returns the effective boolean value of a plot flag at the given
@@ -256,5 +258,83 @@ public interface MultiverseProvider {
      *
      * @since 3.2.0
      */
-    @NotNull java.util.Optional<Boolean> getPlotFlag(@NotNull Location location, @NotNull String flagKey);
+    @NotNull Optional<Boolean> getPlotFlag(@NotNull Location location, @NotNull String flagKey);
+
+    // ── Plot management for other plugins (PLOT-type worlds) ──────────────────
+
+    /**
+     * Returns the unclaimed plot cell closest to the grid origin of a plot world, searching ring by ring.
+     *
+     * @param worldIdentifier the plot world
+     * @param maxRing         the largest ring to search, 0 is the origin cell
+     * @return the free cell, or empty if the world is not a plot world or every searched cell is claimed
+     * @since 3.8.0
+     */
+    @NotNull Optional<PlotCoord> nextFreePlot(@NotNull String worldIdentifier, int maxRing);
+
+    /**
+     * Claims a plot cell for an owner. The permission-based claim limit does not apply: the calling plugin owns
+     * that rule.
+     *
+     * @param coord     the cell to claim
+     * @param owner     the new owner
+     * @param ownerName the owner's name for plot displays
+     * @return the ownership snapshot, or empty if the cell is already claimed or the claim failed
+     * @since 3.8.0
+     */
+    @NotNull CompletableFuture<Optional<PlotOwnership>> claimPlot(@NotNull PlotCoord coord,
+                                                                 @NotNull UUID owner,
+                                                                 @NotNull String ownerName);
+
+    /**
+     * Unclaims a plot and removes its members and flags.
+     *
+     * @param coord the claimed cell
+     * @return whether the plot was unclaimed; false if it was not claimed or the removal failed
+     * @since 3.8.0
+     */
+    @NotNull CompletableFuture<Boolean> unclaimPlot(@NotNull PlotCoord coord);
+
+    /**
+     * Trusts a player on a plot, so plot protection lets them build there.
+     *
+     * @param coord      the claimed cell
+     * @param member     the player to trust
+     * @param memberName the player's name for plot displays
+     * @return whether the player is trusted now; false if the plot is not claimed or saving failed
+     * @since 3.8.0
+     */
+    @NotNull CompletableFuture<Boolean> trustPlotMember(@NotNull PlotCoord coord, @NotNull UUID member,
+                                                        @NotNull String memberName);
+
+    /**
+     * Removes a player's role from a plot.
+     *
+     * @param coord  the claimed cell
+     * @param member the player to remove
+     * @return whether the role is gone; false if the plot is not claimed or saving failed
+     * @since 3.8.0
+     */
+    @NotNull CompletableFuture<Boolean> removePlotMember(@NotNull PlotCoord coord, @NotNull UUID member);
+
+    /**
+     * Limits building on a plot to a square centred in its cell, for modes where plots grow (for example 31 up to
+     * 79 blocks). Everyone, the owner included, is blocked outside the square unless they hold the protection
+     * bypass. Merged plots ignore the limit.
+     *
+     * @param coord     the claimed cell
+     * @param buildSize the side length of the square, or null for the whole cell
+     * @return whether the size is saved; false if the plot is not claimed, the size is below 1 or saving failed
+     * @since 3.8.0
+     */
+    @NotNull CompletableFuture<Boolean> setPlotBuildSize(@NotNull PlotCoord coord, @Nullable Integer buildSize);
+
+    /**
+     * Returns the buildable area of a claimed plot: the square set by {@link #setPlotBuildSize}, or the whole cell.
+     *
+     * @param coord the claimed cell
+     * @return the area, or empty if the plot is not claimed
+     * @since 3.8.0
+     */
+    @NotNull Optional<PlotBounds> plotBuildBounds(@NotNull PlotCoord coord);
 }

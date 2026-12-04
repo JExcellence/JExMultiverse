@@ -11,6 +11,8 @@ import de.jexcellence.multiverse.api.PlotBounds;
 import de.jexcellence.multiverse.api.PlotCoord;
 import de.jexcellence.multiverse.api.PlotOwnership;
 import de.jexcellence.multiverse.api.BuildLockInteractionMode;
+import de.jexcellence.multiverse.database.entity.MemberRole;
+import de.jexcellence.multiverse.database.entity.Plot;
 import de.jexcellence.multiverse.api.event.MVGlobalSpawnChangedEvent;
 import de.jexcellence.multiverse.api.event.MVSpawnChangedEvent;
 import de.jexcellence.multiverse.api.event.MVWorldCloneEvent;
@@ -43,6 +45,8 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.UUID;
+import java.util.function.Function;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -1356,10 +1360,7 @@ public class MultiverseService implements MultiverseProvider {
     @Override
     public @NotNull Optional<PlotOwnership> plotOwnership(@NotNull Location location) {
         if (plotService == null) return Optional.empty();
-        return plotService.getPlotAt(location).map(p -> new PlotOwnership(
-                p.getWorldName(), p.getGridX(), p.getGridZ(),
-                p.getOwnerUuid(), p.getOwnerName(),
-                p.getMergedGroupId(), p.getClaimedAt()));
+        return plotService.getPlotAt(location).map(this::toOwnership);
     }
 
     @Override
@@ -1369,6 +1370,65 @@ public class MultiverseService implements MultiverseProvider {
         var plot = plotService.getPlotAt(location).orElse(null);
         if (plot == null) return true;
         return plotService.canBuild(player, plot);
+    }
+
+    @Override
+    public @NotNull Optional<PlotCoord> nextFreePlot(@NotNull String worldIdentifier, int maxRing) {
+        if (plotService == null || !isPlotWorld(worldIdentifier)) return Optional.empty();
+        return plotService.nextFreeCell(worldIdentifier, maxRing);
+    }
+
+    @Override
+    public @NotNull CompletableFuture<Optional<PlotOwnership>> claimPlot(@NotNull PlotCoord coord,
+                                                                        @NotNull UUID owner,
+                                                                        @NotNull String ownerName) {
+        if (plotService == null || !isPlotWorld(coord.world())) {
+            return CompletableFuture.completedFuture(Optional.empty());
+        }
+        return plotService.claimFor(owner, ownerName, coord).thenApply(plot -> plot.map(this::toOwnership));
+    }
+
+    @Override
+    public @NotNull CompletableFuture<Boolean> unclaimPlot(@NotNull PlotCoord coord) {
+        return withClaimedPlot(coord, plot -> plotService.unclaim(plot));
+    }
+
+    @Override
+    public @NotNull CompletableFuture<Boolean> trustPlotMember(@NotNull PlotCoord coord, @NotNull UUID member,
+                                                               @NotNull String memberName) {
+        return withClaimedPlot(coord,
+                plot -> plotService.setMember(plot, member, memberName, MemberRole.TRUSTED));
+    }
+
+    @Override
+    public @NotNull CompletableFuture<Boolean> removePlotMember(@NotNull PlotCoord coord, @NotNull UUID member) {
+        return withClaimedPlot(coord, plot -> plotService.removeMember(plot, member));
+    }
+
+    @Override
+    public @NotNull CompletableFuture<Boolean> setPlotBuildSize(@NotNull PlotCoord coord,
+                                                                @Nullable Integer buildSize) {
+        return withClaimedPlot(coord, plot -> plotService.setBuildSize(plot, buildSize));
+    }
+
+    @Override
+    public @NotNull Optional<PlotBounds> plotBuildBounds(@NotNull PlotCoord coord) {
+        if (plotService == null) return Optional.empty();
+        return plotService.getPlot(coord.world(), coord.gridX(), coord.gridZ()).flatMap(plotService::buildBounds);
+    }
+
+    private @NotNull CompletableFuture<Boolean> withClaimedPlot(
+            @NotNull PlotCoord coord,
+            @NotNull Function<Plot, CompletableFuture<Boolean>> action) {
+        if (plotService == null) return CompletableFuture.completedFuture(false);
+        return plotService.getPlot(coord.world(), coord.gridX(), coord.gridZ())
+                .map(action)
+                .orElseGet(() -> CompletableFuture.completedFuture(false));
+    }
+
+    private @NotNull PlotOwnership toOwnership(@NotNull Plot plot) {
+        return new PlotOwnership(plot.getWorldName(), plot.getGridX(), plot.getGridZ(),
+                plot.getOwnerUuid(), plot.getOwnerName(), plot.getMergedGroupId(), plot.getClaimedAt());
     }
 
     @Override

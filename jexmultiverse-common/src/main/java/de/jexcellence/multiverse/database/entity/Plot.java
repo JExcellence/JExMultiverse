@@ -68,6 +68,9 @@ public class Plot extends LongIdEntity {
     @Column(name = "wall_material_override", length = 64)
     private String wallMaterialOverride;
 
+    @Column(name = "build_size")
+    private Integer buildSize;
+
     public Plot() {
         // JPA
     }
@@ -115,6 +118,10 @@ public class Plot extends LongIdEntity {
     }
 
     /** Returns whether the given UUID is this plot's owner. */
+    /** Side length of the buildable square centred in the cell, or null when the whole cell is buildable. */
+    public @Nullable Integer getBuildSize() { return buildSize; }
+    public void setBuildSize(@Nullable Integer buildSize) { this.buildSize = buildSize; }
+
     public boolean isOwner(@NotNull UUID uuid) {
         return ownerUuid.equalsIgnoreCase(uuid.toString());
     }

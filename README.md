@@ -234,7 +234,7 @@ JExMultiverse ships a self-contained plot system for `PLOT`-type worlds. No Plot
 
 ### Claiming
 
-Stand on the plot you want to claim and run `/plot claim`. The claim limit is read from `jexplots.claim.<n>` permissions (default 1, `unlimited` available). The protection listener immediately gates block place/break, container interact, bucket use, fire ignition, and PvP between non-trusted players.
+Stand on the plot you want to claim and run `/plot claim`. The claim limit is read from `jexplots.claim.<n>` permissions (default 1, `unlimited` available). Plugins that claim through the API (`claimPlot`) apply their own limit instead. The protection listener immediately gates block place/break, container interact, bucket use, fire ignition, and PvP between non-trusted players.
 
 ### Trusted / denied members
 
@@ -379,6 +379,19 @@ boolean allowed = mv.canBuild(player, loc);
 
 // Effective flag value at a location - empty if no plot is claimed there.
 mv.getPlotFlag(loc, "pvp").ifPresent(pvpEnabled -> { /* ... */ });
+
+// Plot management for other plugins (since 3.8.0). The claim limit does not
+// apply here; the calling plugin enforces its own rules. Writes are async.
+mv.nextFreePlot("city", 200).ifPresent(coord -> {
+    mv.claimPlot(coord, ownerUuid, ownerName).thenAccept(opt -> { /* Optional<PlotOwnership> */ });
+});
+mv.trustPlotMember(coord, memberUuid, memberName).thenAccept(ok -> { /* ... */ });
+mv.removePlotMember(coord, memberUuid).thenAccept(ok -> { /* ... */ });
+mv.unclaimPlot(coord).thenAccept(ok -> { /* ... */ });
+
+// Growing plots: only a square centred in the cell is buildable (null = whole cell).
+mv.setPlotBuildSize(coord, 31).thenAccept(ok -> { /* ... */ });
+mv.plotBuildBounds(coord).ifPresent(area -> { /* PlotBounds of the buildable square */ });
 ```
 
 The plot-grid + ownership API is intended for external plugins that want to integrate with JExMultiverse plot worlds - claim systems, plot-merging tools, region overlays, anti-grief integrations, etc. It exposes stable `(world, gridX, gridZ)` identifiers, exact bounds, ownership snapshots, and effective flag values without forcing consumers to know the underlying generation parameters or schema.
