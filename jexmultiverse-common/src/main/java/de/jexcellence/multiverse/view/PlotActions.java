@@ -133,8 +133,8 @@ public record PlotActions(@NotNull JavaPlugin plugin, @NotNull PlotService plots
         plots.setFlag(plot, flag, value).thenAccept(ok -> PlatformScheduler.of(plugin).runSync(() -> {
             boolean saved = Boolean.TRUE.equals(ok);
             MultiverseCards.msg(saved ? "plot.flag_set" : "plot.error.flag_failed").prefix()
-                    .with("flag", flag.key())
-                    .with("value", String.valueOf(value))
+                    .with("flag", MultiverseCards.flagName(player, flag.key()))
+                    .with("value", MultiverseCards.plainWord(player, value ? "enabled" : "disabled"))
                     .send(player);
             if (saved) {
                 after.run();

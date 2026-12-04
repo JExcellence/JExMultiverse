@@ -312,7 +312,7 @@ public final class PlotHandler {
         }
         plots.removeFlag(plot, flag).thenAccept(ok -> PlatformScheduler.of(plugin).runSync(() ->
                 msg(Boolean.TRUE.equals(ok) ? "plot.flag_removed" : "plot.error.flag_failed").prefix()
-                        .with(KEY_FLAG, flag.key())
+                        .with(KEY_FLAG, MultiverseCards.flagName(player, flag.key()))
                         .send(player)));
     }
 
@@ -385,7 +385,7 @@ public final class PlotHandler {
 
     private @NotNull MessageBuilder mergeMessage(@NotNull Player player, @NotNull MergeResult result,
                                                  @NotNull BlockFace facing) {
-        String direction = facing.name().toLowerCase(Locale.ROOT);
+        String direction = MultiverseCards.enumWord(player, "direction-", facing);
         return switch (result) {
             case OK -> msg("plot.merged").with(KEY_DIRECTION, direction);
             case NO_NEIGHBOR -> msg("plot.error.merge_no_neighbor").with(KEY_DIRECTION, direction);

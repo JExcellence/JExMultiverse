@@ -18,6 +18,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 /**
@@ -118,6 +119,21 @@ public final class MultiverseCards {
     /** A translated word ({@code mv_gui.common.word.<word>}) in a tone. */
     public static @NotNull String word(@Nullable Player viewer, @NotNull String tone, @NotNull String word) {
         return tone(viewer, tone, text(viewer, COMMON + "word." + word));
+    }
+
+    /** A translated word ({@code mv_gui.common.word.<word>}) as plain text, for chat placeholders. */
+    public static @NotNull String plainWord(@Nullable Player viewer, @NotNull String word) {
+        return text(viewer, COMMON + "word." + word);
+    }
+
+    /** The translated word of an enum constant, {@code mv_gui.common.word.<prefix><constant-in-kebab-case>}. */
+    public static @NotNull String enumWord(@Nullable Player viewer, @NotNull String prefix, @NotNull Enum<?> constant) {
+        return plainWord(viewer, prefix + constant.name().toLowerCase(Locale.ROOT).replace('_', '-'));
+    }
+
+    /** The display name of a plot flag as plain text. */
+    public static @NotNull String flagName(@Nullable Player viewer, @NotNull String flagKey) {
+        return text(viewer, ROOT + "bedrock.flag." + flagKey);
     }
 
     /** {@code Enabled} in green or {@code Disabled} in red. */

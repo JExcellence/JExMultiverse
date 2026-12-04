@@ -224,14 +224,14 @@ public final class MultiverseHandler {
 
         if (!service.isWorldTypeAvailable(worldType)) {
             r18n().msg("multiverse.type_not_available").prefix()
-                    .with("type", worldType.name())
+                    .with("type", MultiverseCards.enumWord(ChatPanels.viewer(sender), "type-", worldType))
                     .send(sender);
             return;
         }
 
         if (!service.isTypeSupportedOnPlatform(worldType)) {
             r18n().msg("multiverse.type_not_supported_on_platform").prefix()
-                    .with("type", worldType.name())
+                    .with("type", MultiverseCards.enumWord(ChatPanels.viewer(sender), "type-", worldType))
                     .send(sender);
             return;
         }
@@ -260,8 +260,8 @@ public final class MultiverseHandler {
                 if (opt.isPresent()) {
                     r18n().msg("multiverse.create_success").prefix()
                             .with(KEY_WORLD_NAME, name)
-                            .with(KEY_ENVIRONMENT, environment.name())
-                            .with("type", worldType.name())
+                            .with(KEY_ENVIRONMENT, MultiverseCards.enumWord(ChatPanels.viewer(sender), "env-", environment))
+                            .with("type", MultiverseCards.enumWord(ChatPanels.viewer(sender), "type-", worldType))
                             .send(sender);
                 } else {
                     r18n().msg("multiverse.create_failed").prefix()
@@ -309,8 +309,8 @@ public final class MultiverseHandler {
                     if (opt.isPresent()) {
                         r18n().msg("multiverse.import_success").prefix()
                                 .with(KEY_WORLD_NAME, name)
-                                .with(KEY_ENVIRONMENT, environment.name())
-                                .with("type", worldType.name())
+                                .with(KEY_ENVIRONMENT, MultiverseCards.enumWord(ChatPanels.viewer(sender), "env-", environment))
+                                .with("type", MultiverseCards.enumWord(ChatPanels.viewer(sender), "type-", worldType))
                                 .send(sender);
                     } else {
                         r18n().msg("multiverse.import_failed").prefix().with(KEY_WORLD_NAME, name).send(sender);
