@@ -400,9 +400,6 @@ public abstract class JExMultiverse {
         reportTree("plot", factory.registerTree("commands/plot.yml",
                 new PlotHandler(plotService, multiverseService, viewFrame, plugin).handlerMap(),
                 messages, registry));
-
-        // Still let JExCommand auto-register any listener classes under the plugin package.
-        factory.registerAllCommandsAndListeners();
     }
 
     /**

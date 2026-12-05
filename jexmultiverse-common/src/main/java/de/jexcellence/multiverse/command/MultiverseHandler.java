@@ -1046,7 +1046,7 @@ public final class MultiverseHandler {
 
     private static boolean hasPerm(@NotNull CommandSender sender,
                                    @NotNull String node) {
-        return sender instanceof Player p && (p.isOp() || p.hasPermission(node));
+        return sender.isOp() || sender.hasPermission(node);
     }
 
     private static R18nManager r18n() {

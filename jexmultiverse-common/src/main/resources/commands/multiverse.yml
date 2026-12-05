@@ -6,13 +6,13 @@ description: "Manage multiverse worlds"
 aliases:
   - mv
 permission: "jexmultiverse.command"
-senders: [player]
+senders: [player, console]
 
 subcommands:
   - name: create
     description: "Create a new world"
     permission: "jexmultiverse.command.create"
-    senders: [player]
+    senders: [player, console]
     argumentSchema:
       - { name: name,        type: string,                                                        required: true,  description: "World name" }
       - { name: environment, type: environment,                                                   required: false, description: "World environment (NORMAL, NETHER, THE_END)" }
