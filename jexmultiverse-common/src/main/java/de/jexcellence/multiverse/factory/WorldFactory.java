@@ -107,7 +107,7 @@ public class WorldFactory {
         this.logger = logger;
         this.scheduler = scheduler;
         this.voidGenerator = new VoidChunkGenerator();
-        this.plotConfig = PlotWorldConfig.load(plugin.getDataFolder());
+        this.plotConfig = PlotWorldConfig.load(plugin.getDataFolder(), problem -> logger.warn("Config: {}", problem));
         this.schematics = new SchematicService(plugin, logger, plotConfig);
         this.plotGenerator = new PlotChunkGenerator(
                 new PlotChunkGenerator.Dimensions(plotConfig.plotSize(), plotConfig.roadWidth(),
@@ -115,6 +115,7 @@ public class WorldFactory {
                 plotConfig.roadMaterial(),
                 plotConfig.wallMaterialUnclaimed(),
                 plotConfig.layers(),
+                plotConfig.decor(),
                 null, null);
         logger.info("Plot generator: plot={}, road={}, height={}, road={}, wall={}, layers={}",
                 plotConfig.plotSize(), plotConfig.roadWidth(), plotConfig.plotHeight(),
@@ -269,7 +270,7 @@ public class WorldFactory {
                 yield new PlotChunkGenerator(
                         new PlotChunkGenerator.Dimensions(ps, rw, plotConfig.plotHeight(), plotConfig.wallHeight()),
                         plotConfig.roadMaterial(), plotConfig.wallMaterialUnclaimed(),
-                        plotConfig.layers(),
+                        plotConfig.layers(), plotConfig.decor(),
                         schematics, schematicName);
             }
             case DEFAULT -> null;

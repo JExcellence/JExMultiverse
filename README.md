@@ -4,7 +4,7 @@ World management + plot ownership plugin for Paper servers. Custom generators (v
 
 > **Status:** BUILT (free + premium editions). **Last verified:** 2026-09-26. **Related:** [../README.md](../README.md), [../JExOneblock/JEXMULTIVERSE_FEATURE_REQUEST.md](../JExOneblock/JEXMULTIVERSE_FEATURE_REQUEST.md) (open Folia companion-world request). Built: `de.jexcellence.multiverse.api.MultiverseProvider` + `jexmultiverse-{api,common,folia-nms,free,premium}` modules.
 
-- World CRUD with three generation types: `DEFAULT` (vanilla), `VOID` (empty), `PLOT` (grid-based plots with roads and walls)
+- World CRUD with three generation types: `DEFAULT` (vanilla), `VOID` (empty), `PLOT` (grid-based plots with roads, walls and optional decoration: floor grid, road lights, corner posts)
 - Per-world plot generation overrides on `/mv create` (plot size, road width, schematic to paste at every plot)
 - Schematic import - Bukkit `.nbt` (native, no deps) + WorldEdit/FAWE `.schem`/`.schematic` (soft-dep)
 - Plot ownership - claim, unclaim, trust/untrust, deny/undeny, home, list
@@ -80,7 +80,17 @@ plot-world:
   schematic-offset-x: 0      # paste offset relative to plot NW corner
   schematic-offset-y: 1
   schematic-offset-z: 0
+  decor:                     # optional, every part off without its material
+    floor-grid-material: POLISHED_DEEPSLATE          # grid lines in the top plot layer
+    floor-grid-spacing: 13
+    road-light-material: OCHRE_FROGLIGHT             # lights in the road middle and crossings
+    road-light-spacing: 13
+    corner-post-material: POLISHED_BLACKSTONE_WALL   # post on every plot corner
+    corner-light-material: WAXED_COPPER_LANTERN      # light on top of the post
 ```
+
+Walls run along the plot edges only, so road crossings stay open, and are written
+as connected lines (walls, fences, panes and bars join their neighbours).
 
 When a plot is claimed, JExMultiverse repaints the plot's perimeter with the
 claimed wall material - by default `MOSSY_STONE_BRICK_WALL` so it visually
@@ -276,7 +286,7 @@ Stand on your plot, face the adjacent plot you want to merge with, and run `/plo
 What happens:
 - Both plots are tagged with a shared `mergedGroupId`.
 - The road between them is filled with your plot's terrain layers.
-- The 3-block walls facing each other are cleared.
+- The wall stripes facing each other (on the road-edge columns) are cleared.
 - Other walls (around the rest of the merged group) stay.
 
 `/plot unmerge` reverses the visual block updates between this plot and any adjacent group members and clears the group ID. If only one plot remains in the group afterwards, its group ID is cleared too (a group of one is just a standalone plot).

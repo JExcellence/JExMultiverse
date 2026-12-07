@@ -51,3 +51,18 @@ plot-world:
   schematic-offset-x: 0
   schematic-offset-y: 1
   schematic-offset-z: 0
+
+  # Optional decoration. Leave a material out to turn that part off.
+  # floor-grid-*: grid lines set into the top plot layer every N blocks.
+  # road-light-*: light blocks set into the middle of the road, halfway
+  #   between two grid lines, plus one in every road crossing.
+  # corner-*: a post where two walls meet at a plot corner, with a light
+  #   on top. With posts the walls join into the corners.
+  # Example (factory yard):
+  # decor:
+  #   floor-grid-material: POLISHED_DEEPSLATE
+  #   floor-grid-spacing: 13
+  #   road-light-material: OCHRE_FROGLIGHT
+  #   road-light-spacing: 13
+  #   corner-post-material: POLISHED_BLACKSTONE_WALL
+  #   corner-light-material: WAXED_COPPER_LANTERN

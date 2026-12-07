@@ -3,6 +3,7 @@ package de.jexcellence.multiverse.service;
 import de.jexcellence.multiverse.config.PlotWorldConfig;
 import de.jexcellence.multiverse.database.entity.Plot;
 import de.jexcellence.multiverse.generator.plot.PlotLayer;
+import de.jexcellence.multiverse.generator.plot.WallShapes;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.jetbrains.annotations.NotNull;
@@ -13,11 +14,11 @@ import java.util.List;
  * Block-update geometry for merging / unmerging adjacent {@link Plot}s.
  *
  * <p>Merge operations fill the road slice between two plots with the plot's
- * configured terrain layers and clear the 3-block wall stripes that face
+ * configured terrain layers and clear the wall stripes that face
  * each other. Unmerge restores the road surface (stone + road-material cap)
  * and re-places the wall stripes.
  *
- * <p>All block writes use {@code setType(material, false)} to skip physics -
+ * <p>All block writes skip physics ({@code setType} / {@code setBlockData} with {@code false}) -
  * we don't want lighting / fluid updates triggering cascades during a
  * potentially-large fill.
  *
@@ -65,8 +66,7 @@ public final class PlotMergeOps {
         if (!areAdjacent(a, b)) return;
         var slice = roadSlice(a, b, plotSize, roadWidth);
         restoreRoad(world, slice, config.plotHeight(), config.roadMaterial());
-        restoreSliceEdgeWalls(world, slice, config.plotHeight(), config.wallHeight(),
-                claimedWallMaterial, a.getGridX() == b.getGridX());
+        restoreSliceEdgeWalls(world, slice, config, claimedWallMaterial, a.getGridX() == b.getGridX());
     }
 
     // ── Geometry ────────────────────────────────────────────────────────────────
@@ -127,24 +127,29 @@ public final class PlotMergeOps {
      * now that walls live on road-edge columns.
      */
     private static void restoreSliceEdgeWalls(@NotNull World world, @NotNull RoadSlice slice,
-                                                int plotHeight, int wallHeight,
+                                                @NotNull PlotWorldConfig config,
                                                 @NotNull Material material,
                                                 boolean sliceIsNorthSouth) {
+        int wallHeight = config.wallHeight();
         if (wallHeight <= 0) return;
+        int plotHeight = config.plotHeight();
+        boolean posts = config.decor().hasCornerPosts();
         if (sliceIsNorthSouth) {
             // Slice runs along Z axis; its outer Z columns are the walls.
             for (int x = slice.minX(); x <= slice.maxX(); x++) {
+                var shape = WallShapes.lineAt(material, true, x - slice.minX(), slice.maxX() - slice.minX(), posts);
                 for (int dy = 1; dy <= wallHeight; dy++) {
-                    world.getBlockAt(x, plotHeight + dy, slice.minZ()).setType(material, false);
-                    world.getBlockAt(x, plotHeight + dy, slice.maxZ()).setType(material, false);
+                    world.getBlockAt(x, plotHeight + dy, slice.minZ()).setBlockData(shape, false);
+                    world.getBlockAt(x, plotHeight + dy, slice.maxZ()).setBlockData(shape, false);
                 }
             }
         } else {
             // Slice runs along X axis; its outer X columns are the walls.
             for (int z = slice.minZ(); z <= slice.maxZ(); z++) {
+                var shape = WallShapes.lineAt(material, false, z - slice.minZ(), slice.maxZ() - slice.minZ(), posts);
                 for (int dy = 1; dy <= wallHeight; dy++) {
-                    world.getBlockAt(slice.minX(), plotHeight + dy, z).setType(material, false);
-                    world.getBlockAt(slice.maxX(), plotHeight + dy, z).setType(material, false);
+                    world.getBlockAt(slice.minX(), plotHeight + dy, z).setBlockData(shape, false);
+                    world.getBlockAt(slice.maxX(), plotHeight + dy, z).setBlockData(shape, false);
                 }
             }
         }

@@ -2,8 +2,10 @@ package de.jexcellence.multiverse.service;
 
 import de.jexcellence.multiverse.config.PlotWorldConfig;
 import de.jexcellence.multiverse.database.entity.Plot;
+import de.jexcellence.multiverse.generator.plot.WallShapes;
 import org.bukkit.Material;
 import org.bukkit.World;
+import org.bukkit.block.data.BlockData;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.Set;
@@ -34,8 +36,8 @@ public final class PlotWallOps {
     /**
      * Repaints the entire perimeter wall of {@code plot} with {@code material}.
      * The four edges of the plot are walked at {@code y = plotHeight + 1 ..
-     * plotHeight + wallHeight}. Edge cells whose adjacent grid cell belongs
-     * to {@code merge} are skipped.
+     * plotHeight + wallHeight}, on the road column right outside each edge and only along the edge, so the road
+     * corners stay free for corner posts. Edge cells whose adjacent grid cell belongs to {@code merge} are skipped.
      */
     public static void applyWalls(@NotNull World world,
                                    @NotNull Plot plot,
@@ -50,27 +52,28 @@ public final class PlotWallOps {
         int x0 = plot.getGridX() * interval;
         int z0 = plot.getGridZ() * interval;
 
-        // Walls sit on the ROAD-side column adjacent to the plot - one block
-        // outside the plot interior. Plot at gridX,gridZ has road-side wall
-        // columns at:
-        //   north: z = z0 - 1
-        //   south: z = z0 + plotSize
-        //   west:  x = x0 - 1
-        //   east:  x = x0 + plotSize
-        // Stripe length runs the full plot edge so corner road cells get
-        // walls from both axes.
-
+        var style = new WallStyle(plotHeight, wallHeight, material, config.decor().hasCornerPosts());
         if (!neighbourMerged(merge, plot.getGridX(), plot.getGridZ() - 1)) {
-            stripeX(world, x0, x0 + plotSize - 1, z0 - 1, plotHeight, wallHeight, material);
+            stripeX(world, x0, x0 + plotSize - 1, z0 - 1, style);
         }
         if (!neighbourMerged(merge, plot.getGridX(), plot.getGridZ() + 1)) {
-            stripeX(world, x0, x0 + plotSize - 1, z0 + plotSize, plotHeight, wallHeight, material);
+            stripeX(world, x0, x0 + plotSize - 1, z0 + plotSize, style);
         }
         if (!neighbourMerged(merge, plot.getGridX() - 1, plot.getGridZ())) {
-            stripeZ(world, x0 - 1, z0, z0 + plotSize - 1, plotHeight, wallHeight, material);
+            stripeZ(world, x0 - 1, z0, z0 + plotSize - 1, style);
         }
         if (!neighbourMerged(merge, plot.getGridX() + 1, plot.getGridZ())) {
-            stripeZ(world, x0 + plotSize, z0, z0 + plotSize - 1, plotHeight, wallHeight, material);
+            stripeZ(world, x0 + plotSize, z0, z0 + plotSize - 1, style);
+        }
+    }
+
+    /**
+     * How a wall line is drawn: its height, material and whether its ends join the corner posts.
+     */
+    private record WallStyle(int plotHeight, int wallHeight, @NotNull Material material, boolean postsAtEnds) {
+
+        @NotNull BlockData at(int index, int last, boolean alongX) {
+            return WallShapes.lineAt(material, alongX, index, last, postsAtEnds);
         }
     }
 
@@ -79,20 +82,20 @@ public final class PlotWallOps {
         return neighbour != null && merge.ids().contains(neighbour.getId());
     }
 
-    private static void stripeX(@NotNull World world, int minX, int maxX, int z,
-                                 int plotHeight, int wallHeight, @NotNull Material material) {
+    private static void stripeX(@NotNull World world, int minX, int maxX, int z, @NotNull WallStyle style) {
         for (int x = minX; x <= maxX; x++) {
-            for (int dy = 1; dy <= wallHeight; dy++) {
-                world.getBlockAt(x, plotHeight + dy, z).setType(material, false);
+            var shape = style.at(x - minX, maxX - minX, true);
+            for (int dy = 1; dy <= style.wallHeight(); dy++) {
+                world.getBlockAt(x, style.plotHeight() + dy, z).setBlockData(shape, false);
             }
         }
     }
 
-    private static void stripeZ(@NotNull World world, int x, int minZ, int maxZ,
-                                 int plotHeight, int wallHeight, @NotNull Material material) {
+    private static void stripeZ(@NotNull World world, int x, int minZ, int maxZ, @NotNull WallStyle style) {
         for (int z = minZ; z <= maxZ; z++) {
-            for (int dy = 1; dy <= wallHeight; dy++) {
-                world.getBlockAt(x, plotHeight + dy, z).setType(material, false);
+            var shape = style.at(z - minZ, maxZ - minZ, false);
+            for (int dy = 1; dy <= style.wallHeight(); dy++) {
+                world.getBlockAt(x, style.plotHeight() + dy, z).setBlockData(shape, false);
             }
         }
     }

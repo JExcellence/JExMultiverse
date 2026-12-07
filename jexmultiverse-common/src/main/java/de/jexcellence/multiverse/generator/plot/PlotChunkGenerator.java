@@ -3,6 +3,8 @@ package de.jexcellence.multiverse.generator.plot;
 import de.jexcellence.multiverse.service.SchematicService;
 import org.bukkit.Material;
 import org.bukkit.World;
+import org.bukkit.block.BlockFace;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.generator.BlockPopulator;
 import org.bukkit.generator.ChunkGenerator;
 import org.bukkit.generator.WorldInfo;
@@ -10,12 +12,15 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Random;
 
 /**
  * Chunk generator for plot worlds. Creates flat terrain divided into plots
- * separated by roads and optional border walls.
+ * separated by roads and optional border walls. Walls run along the plot
+ * edges only, so road crossings stay open; with {@link PlotDecor} the floor
+ * gets a tile grid, the roads get lights and every plot corner a lamp post.
  *
  * @author JExcellence
  * @since 3.0.0
@@ -29,7 +34,9 @@ public class PlotChunkGenerator extends ChunkGenerator {
     private final Material roadMaterial;
     private final Material wallMaterial;
     private final List<PlotLayer> layers;
+    private final PlotDecor decor;
     private final int totalInterval;
+    private final int floorY;
     private final SchematicService schematics;
     private final String schematicName;
 
@@ -55,6 +62,25 @@ public class PlotChunkGenerator extends ChunkGenerator {
                               @NotNull List<PlotLayer> layers,
                               @Nullable SchematicService schematics,
                               @Nullable String schematicName) {
+        this(dimensions, roadMaterial, wallMaterial, layers, PlotDecor.NONE, schematics, schematicName);
+    }
+
+    /**
+     * Creates a generator with decoration.
+     *
+     * @param dimensions    the grid measurements
+     * @param roadMaterial  the road surface
+     * @param wallMaterial  the wall of unclaimed plots
+     * @param layers        the plot terrain layers
+     * @param decor         the floor grid, road lights and corner posts
+     * @param schematics    the schematic loader, or null without a plot schematic
+     * @param schematicName the schematic pasted into every plot, or null
+     */
+    public PlotChunkGenerator(@NotNull Dimensions dimensions,
+                              @NotNull Material roadMaterial, @NotNull Material wallMaterial,
+                              @NotNull List<PlotLayer> layers, @NotNull PlotDecor decor,
+                              @Nullable SchematicService schematics,
+                              @Nullable String schematicName) {
         this.plotSize = dimensions.plotSize();
         this.roadWidth = dimensions.roadWidth();
         this.plotHeight = dimensions.plotHeight();
@@ -62,7 +88,9 @@ public class PlotChunkGenerator extends ChunkGenerator {
         this.roadMaterial = roadMaterial;
         this.wallMaterial = wallMaterial;
         this.layers = layers;
+        this.decor = decor;
         this.totalInterval = this.plotSize + this.roadWidth;
+        this.floorY = Math.min(plotHeight, layers.stream().mapToInt(PlotLayer::maxY).max().orElse(plotHeight));
         this.schematics = schematics;
         this.schematicName = schematicName;
     }
@@ -83,43 +111,78 @@ public class PlotChunkGenerator extends ChunkGenerator {
         int modX = Math.floorMod(worldX, totalInterval);
         int modZ = Math.floorMod(worldZ, totalInterval);
 
-        boolean isRoadX = modX >= plotSize;
-        boolean isRoadZ = modZ >= plotSize;
-
         chunkData.setBlock(x, 0, z, Material.BEDROCK);
 
-        if (isRoadX || isRoadZ) {
-            generateRoadColumn(chunkData, x, z, modX, modZ, isRoadX, isRoadZ);
+        if (modX >= plotSize || modZ >= plotSize) {
+            generateRoadColumn(chunkData, x, z, modX, modZ);
         } else {
-            generatePlotColumn(chunkData, x, z);
+            generatePlotColumn(chunkData, x, z, modX, modZ);
         }
     }
 
-    private void generateRoadColumn(@NotNull ChunkData chunkData, int x, int z,
-                                     int modX, int modZ, boolean isRoadX, boolean isRoadZ) {
-        for (int y = 0; y < plotHeight; y++) {
+    private void generateRoadColumn(@NotNull ChunkData chunkData, int x, int z, int modX, int modZ) {
+        for (int y = 1; y < plotHeight; y++) {
             chunkData.setBlock(x, y, z, Material.STONE);
         }
-        chunkData.setBlock(x, plotHeight, z, roadMaterial);
-
-        if (wallHeight > 0 && isWallEdge(modX, modZ, isRoadX, isRoadZ)) {
-            for (int dy = 1; dy <= wallHeight; dy++) {
-                chunkData.setBlock(x, plotHeight + dy, z, wallMaterial);
-            }
+        chunkData.setBlock(x, plotHeight, z, isRoadLight(modX, modZ) ? decor.roadLight() : roadMaterial);
+        if (wallHeight <= 0) {
+            return;
+        }
+        if (isWallLine(modX) && isWallLine(modZ)) {
+            placeCornerPost(chunkData, x, z, modX, modZ);
+        } else if (modX < plotSize && isWallLine(modZ)) {
+            placeWall(chunkData, x, z, wallShape(true, modX));
+        } else if (modZ < plotSize && isWallLine(modX)) {
+            placeWall(chunkData, x, z, wallShape(false, modZ));
         }
     }
 
-    private boolean isWallEdge(int modX, int modZ, boolean isRoadX, boolean isRoadZ) {
-        boolean isRoadEdgeX = isRoadX && (modX == plotSize || modX == totalInterval - 1);
-        boolean isRoadEdgeZ = isRoadZ && (modZ == plotSize || modZ == totalInterval - 1);
-        return isRoadEdgeX || isRoadEdgeZ;
+    private @NotNull BlockData wallShape(boolean alongX, int local) {
+        return WallShapes.lineAt(wallMaterial, alongX, local, plotSize - 1, decor.hasCornerPosts());
     }
 
-    private void generatePlotColumn(@NotNull ChunkData chunkData, int x, int z) {
+    private boolean isWallLine(int mod) {
+        return mod == plotSize || mod == totalInterval - 1;
+    }
+
+    private boolean isRoadLight(int modX, int modZ) {
+        int centre = plotSize + roadWidth / 2;
+        if (modX == centre && modZ == centre) {
+            return decor.roadLight() != null;
+        }
+        return (modZ == centre && modX < plotSize && decor.isRoadLight(modX))
+                || (modX == centre && modZ < plotSize && decor.isRoadLight(modZ));
+    }
+
+    private void placeWall(@NotNull ChunkData chunkData, int x, int z, @NotNull BlockData shape) {
+        for (int dy = 1; dy <= wallHeight; dy++) {
+            chunkData.setBlock(x, plotHeight + dy, z, shape);
+        }
+    }
+
+    private void placeCornerPost(@NotNull ChunkData chunkData, int x, int z, int modX, int modZ) {
+        var post = decor.cornerPost();
+        if (post == null) {
+            return;
+        }
+        var faces = EnumSet.of(modX == plotSize ? BlockFace.WEST : BlockFace.EAST,
+                modZ == plotSize ? BlockFace.NORTH : BlockFace.SOUTH);
+        placeWall(chunkData, x, z, WallShapes.joined(post, faces));
+        var light = decor.cornerLight();
+        if (light != null) {
+            chunkData.setBlock(x, plotHeight + wallHeight + 1, z, light);
+        }
+    }
+
+    private void generatePlotColumn(@NotNull ChunkData chunkData, int x, int z, int modX, int modZ) {
         for (PlotLayer layer : layers) {
             for (int y = layer.minY(); y <= layer.maxY() && y <= plotHeight; y++) {
                 chunkData.setBlock(x, y, z, layer.material());
             }
+        }
+        var grid = decor.floorGrid();
+        if (grid != null && (decor.isGridLine(modX, plotSize) || decor.isGridLine(modZ, plotSize))) {
+            chunkData.setBlock(x, floorY, z, grid);
         }
     }
 
