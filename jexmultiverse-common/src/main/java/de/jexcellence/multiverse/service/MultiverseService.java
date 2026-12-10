@@ -1440,6 +1440,14 @@ public class MultiverseService implements MultiverseProvider {
     }
 
     @Override
+    public boolean setPlotFlagDefault(@NotNull String worldName, @NotNull String flagKey, boolean value) {
+        if (plotService == null) return false;
+        var flag = PlotFlag.byKey(flagKey);
+        flag.ifPresent(known -> plotService.setWorldFlagDefault(worldName, known, value));
+        return flag.isPresent();
+    }
+
+    @Override
     public @NotNull CompletableFuture<Optional<MVWorldSnapshot>> ensureWorld(@NotNull String name,
                                                                               World.@NotNull Environment environment,
                                                                               @NotNull MVWorldType type) {

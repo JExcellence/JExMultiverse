@@ -390,6 +390,10 @@ boolean allowed = mv.canBuild(player, loc);
 // Effective flag value at a location - empty if no plot is claimed there.
 mv.getPlotFlag(loc, "pvp").ifPresent(pvpEnabled -> { /* ... */ });
 
+// A world-wide flag default (since 3.8.0) for plots whose owner never set the
+// flag. In memory only: set it again on every start. Owner values still win.
+mv.setPlotFlagDefault("gens_plots", "liquid-flow", true);
+
 // Plot management for other plugins (since 3.8.0). The claim limit does not
 // apply here; the calling plugin enforces its own rules. Writes are async.
 mv.nextFreePlot("city", 200).ifPresent(coord -> {
@@ -448,5 +452,6 @@ Artifacts:
 
 ## Changelog
 
+- 2026-12-08: `MultiverseProvider.setPlotFlagDefault` (since 3.8.0) sets a flag default for every plot of one world; an owner's own value still wins.
 - 2026-09-26: added the missing `/mv` subcommands and their permissions from `multiverse.yml`; JEHibernate 4.0.0; deny entry blocking documented as implemented; Java 25 / Paper requirement corrected.
 - 2026-09-17: doc-quality pass (status banner + cross-link to the open Folia feature request).

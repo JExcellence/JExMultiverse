@@ -260,6 +260,18 @@ public interface MultiverseProvider {
      */
     @NotNull Optional<Boolean> getPlotFlag(@NotNull Location location, @NotNull String flagKey);
 
+    /**
+     * Sets the default of a flag for every plot of one world, for plots whose owner never set the flag. An owner's
+     * {@code /plot flag set} value still wins. Kept in memory only: the calling plugin sets it again on each start.
+     *
+     * @param worldName the plot world
+     * @param flagKey   the flag key, as in {@link #getPlotFlag(Location, String)}
+     * @param value     the default for that world
+     * @return false if plots are disabled or the key is unknown
+     * @since 3.8.0
+     */
+    boolean setPlotFlagDefault(@NotNull String worldName, @NotNull String flagKey, boolean value);
+
     // ── Plot management for other plugins (PLOT-type worlds) ──────────────────
 
     /**

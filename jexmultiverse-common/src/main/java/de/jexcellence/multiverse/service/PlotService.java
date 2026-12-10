@@ -71,6 +71,7 @@ public class PlotService {
     private final ConcurrentMap<Long, Map<UUID, MemberRole>> membersByPlot = new ConcurrentHashMap<>();
     /** Flag overrides per plot id (key → string value). Default flags aren't stored here. */
     private final ConcurrentMap<Long, Map<String, Boolean>> flagsByPlot = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, Map<String, Boolean>> worldFlagDefaults = new ConcurrentHashMap<>();
     private final PlotClaimGuard claimGuard = new PlotClaimGuard();
 
     public PlotService(@NotNull MultiverseService multiverseService,
@@ -162,7 +163,24 @@ public class PlotService {
             var v = stored.get(flag.key());
             if (v != null) return v;
         }
-        return flag.defaultValue();
+        return defaultFlag(plot.getWorldName(), flag);
+    }
+
+    /**
+     * Sets the default of a flag for the plots of one world, used where the owner never set the flag.
+     *
+     * @param worldName the plot world
+     * @param flag      the flag
+     * @param value     the world's default
+     */
+    public void setWorldFlagDefault(@NotNull String worldName, @NotNull PlotFlag flag, boolean value) {
+        worldFlagDefaults.computeIfAbsent(worldName, ignored -> new ConcurrentHashMap<>()).put(flag.key(), value);
+    }
+
+    private boolean defaultFlag(@NotNull String worldName, @NotNull PlotFlag flag) {
+        var defaults = worldFlagDefaults.get(worldName);
+        var value = defaults == null ? null : defaults.get(flag.key());
+        return value != null ? value : flag.defaultValue();
     }
 
     /** Returns whether a flag has an explicit override (vs. taking the default). */
