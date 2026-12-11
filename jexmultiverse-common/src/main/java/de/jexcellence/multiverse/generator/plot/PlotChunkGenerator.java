@@ -5,6 +5,7 @@ import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.Directional;
 import org.bukkit.generator.BlockPopulator;
 import org.bukkit.generator.ChunkGenerator;
 import org.bukkit.generator.WorldInfo;
@@ -132,6 +133,7 @@ public class PlotChunkGenerator extends ChunkGenerator {
             chunkData.setBlock(x, y, z, Material.STONE);
         }
         chunkData.setBlock(x, plotHeight, z, roadSurface(cell));
+        placeHub(chunkData, cell);
         if (wallHeight <= 0) {
             return;
         }
@@ -142,6 +144,42 @@ public class PlotChunkGenerator extends ChunkGenerator {
         } else if (modZ < plotSize && isWallLine(modX)) {
             placeWall(chunkData, x, z, wallShape(false, modZ));
         }
+    }
+
+    private void placeHub(@NotNull ChunkData chunkData, @NotNull RoadCell cell) {
+        var hub = decor.road().hub();
+        int centre = plotSize + roadWidth / 2;
+        int dx = cell.modX() - centre;
+        int dz = cell.modZ() - centre;
+        boolean onIsland = cell.modX() >= plotSize && cell.modZ() >= plotSize && Math.abs(dx) <= 1 && Math.abs(dz) <= 1;
+        if (!onIsland || !hub.at(Math.floorDiv(cell.worldX(), totalInterval), Math.floorDiv(cell.worldZ(), totalInterval))) {
+            return;
+        }
+        if (hub.pad() != null) {
+            chunkData.setBlock(cell.x(), plotHeight, cell.z(), hub.pad());
+        }
+        if (dx != 0 || dz != 0) {
+            return;
+        }
+        chunkData.setBlock(cell.x(), plotHeight + 1, cell.z(), facingSouth(hub.station()));
+        int top = plotHeight + 1;
+        if (hub.pillar() != null) {
+            for (int dy = 1; dy <= CrossingHub.PILLAR_HEIGHT; dy++) {
+                chunkData.setBlock(cell.x(), top + dy, cell.z(), hub.pillar());
+            }
+            top += CrossingHub.PILLAR_HEIGHT;
+        }
+        if (hub.light() != null) {
+            chunkData.setBlock(cell.x(), top + 1, cell.z(), hub.light());
+        }
+    }
+
+    private static @NotNull BlockData facingSouth(@NotNull Material material) {
+        var data = material.createBlockData();
+        if (data instanceof Directional directional && directional.getFaces().contains(BlockFace.SOUTH)) {
+            directional.setFacing(BlockFace.SOUTH);
+        }
+        return data;
     }
 
     private @NotNull Material roadSurface(@NotNull RoadCell cell) {

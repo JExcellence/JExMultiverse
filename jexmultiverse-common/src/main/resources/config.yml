@@ -75,3 +75,9 @@ plot-world:
   #   road-curb-material: POLISHED_ANDESITE
   #   road-centre-line-material: YELLOW_TERRACOTTA
   #   road-centre-line-dash: 3
+  #   # Crossing hubs on every hub-spacing-th road crossing: a sell station on a pad, with a pillar and a light.
+  #   hub-spacing: 2
+  #   hub-station-material: VAULT
+  #   hub-pillar-material: BLACK_TERRACOTTA
+  #   hub-light-material: SOUL_LANTERN
+  #   hub-pad-material: POLISHED_ANDESITE

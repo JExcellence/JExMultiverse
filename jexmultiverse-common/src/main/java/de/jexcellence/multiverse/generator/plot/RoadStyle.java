@@ -17,15 +17,30 @@ import java.util.function.Consumer;
  * @param curb        the row next to the edge row, or null
  * @param centreLine  the dashes of the centre line, or null
  * @param dashLength  blocks of one dash; the gap after it is as long
+ * @param hub         the hubs on the road crossings
  *
  * @author JExcellence
  * @since 3.9.0
  */
 public record RoadStyle(@Nullable Stripe edge, @Nullable Stripe claimedEdge, @Nullable Material curb,
-                        @Nullable Material centreLine, int dashLength) {
+                        @Nullable Material centreLine, int dashLength, @NotNull CrossingHub hub) {
 
     /** The plain road. */
     public static final RoadStyle NONE = new RoadStyle(null, null, null, null, 0);
+
+    /**
+     * Creates a road style without crossing hubs.
+     *
+     * @param edge        the edge row of a free plot, or null for the plain road
+     * @param claimedEdge the edge row of a claimed plot, or null to keep the free stripe
+     * @param curb        the row next to the edge row, or null
+     * @param centreLine  the dashes of the centre line, or null
+     * @param dashLength  blocks of one dash; the gap after it is as long
+     */
+    public RoadStyle(@Nullable Stripe edge, @Nullable Stripe claimedEdge, @Nullable Material curb,
+                     @Nullable Material centreLine, int dashLength) {
+        this(edge, claimedEdge, curb, centreLine, dashLength, CrossingHub.NONE);
+    }
 
     private static final int CURB_MIN_WIDTH = 7;
     private static final int STRIPE_PERIOD = 4;
@@ -96,7 +111,8 @@ public record RoadStyle(@Nullable Stripe edge, @Nullable Stripe claimedEdge, @Nu
                 stripe(section, "edge-stripe-claimed", warnings),
                 PlotDecor.material(section, "road-curb-material", warnings),
                 PlotDecor.material(section, "road-centre-line-material", warnings),
-                Math.max(1, section.getInt("road-centre-line-dash", DEFAULT_DASH)));
+                Math.max(1, section.getInt("road-centre-line-dash", DEFAULT_DASH)),
+                CrossingHub.load(section, warnings));
     }
 
     private static @Nullable Stripe stripe(@NotNull ConfigurationSection section, @NotNull String key,
