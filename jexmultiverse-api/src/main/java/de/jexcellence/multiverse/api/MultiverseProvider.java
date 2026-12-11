@@ -104,6 +104,16 @@ public interface MultiverseProvider {
     @NotNull CompletableFuture<Boolean> setSpawn(@NotNull String worldName, @NotNull Location location);
 
     /**
+     * Makes a world the global spawn: first joins, respawns without a bed and {@code /spawn} lead to its spawn.
+     * Clears the flag from every other world.
+     *
+     * @param worldName the world identifier
+     * @return a future containing {@code true} if the global spawn was set, {@code false} for an unknown world
+     * @since 3.7.0
+     */
+    @NotNull CompletableFuture<Boolean> setGlobalSpawn(@NotNull String worldName);
+
+    /**
      * Returns whether the given Bukkit world is managed by JExMultiverse.
      *
      * <p>Synchronous cache lookup with no database access, so this is safe to call

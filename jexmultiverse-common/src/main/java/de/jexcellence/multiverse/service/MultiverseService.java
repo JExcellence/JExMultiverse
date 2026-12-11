@@ -1012,6 +1012,7 @@ public class MultiverseService implements MultiverseProvider {
      * @param identifier the world name
      * @return a future containing {@code true} if the global spawn was set
      */
+    @Override
     public @NotNull CompletableFuture<Boolean> setGlobalSpawn(@NotNull String identifier) {
         return getWorldEntity(identifier).thenCompose(opt -> {
             if (opt.isEmpty()) return CompletableFuture.completedFuture(false);
