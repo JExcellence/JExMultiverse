@@ -66,3 +66,12 @@ plot-world:
   #   road-light-spacing: 13
   #   corner-post-material: POLISHED_BLACKSTONE_WALL
   #   corner-light-material: WAXED_COPPER_LANTERN
+  #   # Hazard stripe on the road row along each plot edge: the first pair while the plot is free, the claimed pair
+  #   # once it is claimed. A curb lines both edges on roads at least 7 wide; the centre line is dashed.
+  #   edge-stripe-first: YELLOW_TERRACOTTA
+  #   edge-stripe-second: BLACK_TERRACOTTA
+  #   edge-stripe-claimed-first: YELLOW_CONCRETE
+  #   edge-stripe-claimed-second: BLACK_CONCRETE
+  #   road-curb-material: POLISHED_ANDESITE
+  #   road-centre-line-material: YELLOW_TERRACOTTA
+  #   road-centre-line-dash: 3

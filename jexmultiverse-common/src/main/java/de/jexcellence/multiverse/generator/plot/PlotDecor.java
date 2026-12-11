@@ -18,6 +18,7 @@ import java.util.function.Consumer;
  * @param roadLightSpacing  blocks between two road lights
  * @param cornerPost        post placed where two walls meet at a plot corner, or null for open corners
  * @param cornerLight       light on top of each corner post, or null for a bare post
+ * @param road              the striped edge row, curb and centre line of the roads
  *
  * @author JExcellence
  * @since 3.8.0
@@ -28,11 +29,27 @@ public record PlotDecor(
         @Nullable Material roadLight,
         int roadLightSpacing,
         @Nullable Material cornerPost,
-        @Nullable Material cornerLight
+        @Nullable Material cornerLight,
+        @NotNull RoadStyle road
 ) {
 
     /** No decoration: the plain floor, road and wall look. */
     public static final PlotDecor NONE = new PlotDecor(null, 0, null, 0, null, null);
+
+    /**
+     * Creates a decoration with the plain road.
+     *
+     * @param floorGrid        material of the floor grid lines, or null
+     * @param floorGridSpacing blocks between two grid lines
+     * @param roadLight        light block in the middle of the road, or null
+     * @param roadLightSpacing blocks between two road lights
+     * @param cornerPost       post on every plot corner, or null
+     * @param cornerLight      light on top of each corner post, or null
+     */
+    public PlotDecor(@Nullable Material floorGrid, int floorGridSpacing, @Nullable Material roadLight,
+                     int roadLightSpacing, @Nullable Material cornerPost, @Nullable Material cornerLight) {
+        this(floorGrid, floorGridSpacing, roadLight, roadLightSpacing, cornerPost, cornerLight, RoadStyle.NONE);
+    }
 
     private static final int DEFAULT_SPACING = 13;
 
@@ -54,7 +71,8 @@ public record PlotDecor(
                 material(section, "road-light-material", warnings),
                 Math.max(0, section.getInt("road-light-spacing", DEFAULT_SPACING)),
                 material(section, "corner-post-material", warnings),
-                material(section, "corner-light-material", warnings));
+                material(section, "corner-light-material", warnings),
+                RoadStyle.load(section, warnings));
     }
 
     /**
@@ -89,7 +107,7 @@ public record PlotDecor(
         return cornerPost != null;
     }
 
-    private static @Nullable Material material(@NotNull ConfigurationSection section, @NotNull String key,
+    static @Nullable Material material(@NotNull ConfigurationSection section, @NotNull String key,
                                                @NotNull Consumer<String> warnings) {
         var raw = section.getString(key);
         if (raw == null || raw.isBlank()) {

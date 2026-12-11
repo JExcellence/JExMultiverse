@@ -480,17 +480,19 @@ public class PlotService {
         return worldFactory.plotConfig().wallMaterialClaimed();
     }
 
-    /** Schedules a perimeter-wall repaint with the plot's claimed material. */
+    /** Schedules a perimeter-wall repaint with the plot's claimed material and the claimed edge stripe. */
     public void applyClaimedWalls(@NotNull Plot plot) {
-        applyPerimeterWalls(plot, effectiveClaimedWall(plot));
+        applyPerimeterWalls(plot, new PlotWallOps.WallPaint(effectiveClaimedWall(plot),
+                worldFactory.plotConfig().decor().road().edgeFor(true)));
     }
 
-    /** Schedules a perimeter-wall repaint with the global unclaimed material. */
+    /** Schedules a perimeter-wall repaint with the global unclaimed material and the free edge stripe. */
     public void applyUnclaimedWalls(@NotNull Plot plot) {
-        applyPerimeterWalls(plot, worldFactory.plotConfig().wallMaterialUnclaimed());
+        applyPerimeterWalls(plot, new PlotWallOps.WallPaint(worldFactory.plotConfig().wallMaterialUnclaimed(),
+                worldFactory.plotConfig().decor().road().edgeFor(false)));
     }
 
-    private void applyPerimeterWalls(@NotNull Plot plot, @NotNull Material material) {
+    private void applyPerimeterWalls(@NotNull Plot plot, @NotNull PlotWallOps.WallPaint material) {
         var bukkit = Bukkit.getWorld(plot.getWorldName());
         var mvWorld = worldFactory.getCachedWorld(plot.getWorldName()).orElse(null);
         if (bukkit == null || mvWorld == null) return;

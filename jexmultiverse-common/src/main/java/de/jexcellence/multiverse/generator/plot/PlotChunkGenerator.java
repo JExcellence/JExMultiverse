@@ -114,17 +114,24 @@ public class PlotChunkGenerator extends ChunkGenerator {
         chunkData.setBlock(x, 0, z, Material.BEDROCK);
 
         if (modX >= plotSize || modZ >= plotSize) {
-            generateRoadColumn(chunkData, x, z, modX, modZ);
+            generateRoadColumn(chunkData, new RoadCell(x, z, worldX, worldZ, modX, modZ));
         } else {
             generatePlotColumn(chunkData, x, z, modX, modZ);
         }
     }
 
-    private void generateRoadColumn(@NotNull ChunkData chunkData, int x, int z, int modX, int modZ) {
+    private record RoadCell(int x, int z, int worldX, int worldZ, int modX, int modZ) {
+    }
+
+    private void generateRoadColumn(@NotNull ChunkData chunkData, @NotNull RoadCell cell) {
+        int x = cell.x();
+        int z = cell.z();
+        int modX = cell.modX();
+        int modZ = cell.modZ();
         for (int y = 1; y < plotHeight; y++) {
             chunkData.setBlock(x, y, z, Material.STONE);
         }
-        chunkData.setBlock(x, plotHeight, z, isRoadLight(modX, modZ) ? decor.roadLight() : roadMaterial);
+        chunkData.setBlock(x, plotHeight, z, roadSurface(cell));
         if (wallHeight <= 0) {
             return;
         }
@@ -135,6 +142,25 @@ public class PlotChunkGenerator extends ChunkGenerator {
         } else if (modZ < plotSize && isWallLine(modX)) {
             placeWall(chunkData, x, z, wallShape(false, modZ));
         }
+    }
+
+    private @NotNull Material roadSurface(@NotNull RoadCell cell) {
+        if (isRoadLight(cell.modX(), cell.modZ())) {
+            return decor.roadLight();
+        }
+        var road = decor.road();
+        boolean acrossX = cell.modX() >= plotSize;
+        boolean acrossZ = cell.modZ() >= plotSize;
+        Material styled;
+        if (acrossX && acrossZ) {
+            boolean corner = isWallLine(cell.modX()) && isWallLine(cell.modZ());
+            styled = corner && road.edge() != null ? road.edge().at(cell.worldX(), cell.worldZ()) : null;
+        } else if (acrossX) {
+            styled = road.straight(cell.modX() - plotSize, roadWidth, cell.worldZ(), cell.worldX(), cell.worldZ());
+        } else {
+            styled = road.straight(cell.modZ() - plotSize, roadWidth, cell.worldX(), cell.worldX(), cell.worldZ());
+        }
+        return styled == null ? roadMaterial : styled;
     }
 
     private @NotNull BlockData wallShape(boolean alongX, int local) {
