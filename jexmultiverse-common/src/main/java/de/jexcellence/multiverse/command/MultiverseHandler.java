@@ -34,6 +34,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -296,8 +297,7 @@ public final class MultiverseHandler {
             r18n().msg("multiverse.import_already_managed").prefix().with(KEY_WORLD_NAME, name).send(sender);
             return;
         }
-        var folder = new java.io.File(Bukkit.getWorldContainer(), name);
-        if (Bukkit.getWorld(name) == null && !new java.io.File(folder, "level.dat").isFile()) {
+        if (Bukkit.getWorld(name) == null && !worldOnDisk(name)) {
             r18n().msg("multiverse.import_folder_not_found").prefix().with(KEY_WORLD_NAME, name).send(sender);
             return;
         }
@@ -320,6 +320,16 @@ public final class MultiverseHandler {
                             r18n().msg("multiverse.import_failed").prefix().with(KEY_WORLD_NAME, name).send(sender));
                     return null;
                 });
+    }
+
+    /**
+     * Whether a world folder exists on disk: a legacy folder with its own {@code level.dat}, or a 26.x dimension
+     * folder under {@code <level>/dimensions/minecraft}, which keeps its terrain in {@code region} and has no
+     * {@code level.dat}.
+     */
+    private boolean worldOnDisk(@NotNull String name) {
+        var folder = worldFactory.resolveWorldFolder(name);
+        return Files.isRegularFile(folder.resolve("level.dat")) || Files.isDirectory(folder.resolve("region"));
     }
 
     private void onUnload(@NotNull CommandContext ctx) {
