@@ -433,9 +433,9 @@ public class WorldFactory {
             return false;
         }
 
-        var defaultWorld = Bukkit.getWorlds().getFirst();
-        for (var player : world.getPlayers()) {
-            player.teleport(defaultWorld.getSpawnLocation());
+        if (!world.getPlayers().isEmpty()) {
+            var refuge = refuge(world);
+            world.getPlayers().forEach(player -> player.teleport(refuge));
         }
 
         var success = unloadBukkitWorld(world, save);
@@ -449,6 +449,18 @@ public class WorldFactory {
             logger.warn("Failed to unload world '{}'", identifier);
         }
         return success;
+    }
+
+    /** Where players of a closing world go: the server's spawn, the default world only without one. */
+    private @NotNull Location refuge(@NotNull World closing) {
+        for (var candidate : worldCache.values()) {
+            var spawn = candidate.isGlobalizedSpawn() ? candidate.getSpawnLocation() : null;
+            var world = spawn == null ? null : Bukkit.getWorld(candidate.getIdentifier());
+            if (world != null && !world.equals(closing)) {
+                return new Location(world, spawn.getX(), spawn.getY(), spawn.getZ(), spawn.getYaw(), spawn.getPitch());
+            }
+        }
+        return Bukkit.getWorlds().getFirst().getSpawnLocation();
     }
 
     /**
