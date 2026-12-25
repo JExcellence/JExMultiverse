@@ -183,11 +183,11 @@ spawn:
 jexcommand:
   usage: "<#94A3B8>Usage: <#F1F5F9>/{command} {usage}</#F1F5F9></#94A3B8>"
   error:
-    missing-argument: "<#F87171>[X]</#F87171> <#94A3B8>Missing argument <#F1F5F9>{name}</#F1F5F9> (<#F1F5F9>{type}</#F1F5F9>).</#94A3B8>"
+    missing-argument: "<#F87171>[X]</#F87171> <#94A3B8>Missing argument <#F1F5F9>{name}</#F1F5F9>.</#94A3B8>"
     too-many-arguments: "<#F87171>[X]</#F87171> <#94A3B8>Too many arguments.</#94A3B8>"
     unknown-subcommand: "<#F87171>[X]</#F87171> <#94A3B8>Unknown subcommand <#F1F5F9>{name}</#F1F5F9>.</#94A3B8>"
     ambiguous-subcommand: "<#F87171>[X]</#F87171> <#94A3B8><#F1F5F9>{name}</#F1F5F9> matches several subcommands: <#F1F5F9>{choices}</#F1F5F9>. Click one or type more letters.</#94A3B8>"
-    no-permission: "<#F87171>[X]</#F87171> <#94A3B8>You do not have permission for this. (<#F1F5F9>{permission}</#F1F5F9>)</#94A3B8>"
+    no-permission: "<#F87171>[X]</#F87171> <#94A3B8>You do not have permission for this.</#94A3B8>"
     not-a-player: "<#F87171>[X]</#F87171> <#94A3B8>Only players can use this.</#94A3B8>"
     not-a-console: "<#F87171>[X]</#F87171> <#94A3B8>Only the console can use this.</#94A3B8>"
     player-only: "<#F87171>[X]</#F87171> <#94A3B8>Only players can use this.</#94A3B8>"
