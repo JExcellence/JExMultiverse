@@ -175,3 +175,6 @@ updates:
       - spawn.teleport_failed
       - spawn.teleported
       - spawn.teleporting_to_spawn
+  - id: usage-line-2026-12-25
+    keys:
+      - jexcommand.usage
