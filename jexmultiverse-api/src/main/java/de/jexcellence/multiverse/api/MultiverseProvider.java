@@ -114,6 +114,16 @@ public interface MultiverseProvider {
     @NotNull CompletableFuture<Boolean> setGlobalSpawn(@NotNull String worldName);
 
     /**
+     * Locks a world against building, or opens it again: only operators and players in build mode change it then.
+     *
+     * @param worldName the world identifier
+     * @param locked    {@code true} to lock the world
+     * @return a future containing {@code true} if the lock was set, {@code false} for an unknown world
+     * @since 3.7.0
+     */
+    @NotNull CompletableFuture<Boolean> setBuildLocked(@NotNull String worldName, boolean locked);
+
+    /**
      * Returns whether the given Bukkit world is managed by JExMultiverse.
      *
      * <p>Synchronous cache lookup with no database access, so this is safe to call

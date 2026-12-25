@@ -1085,6 +1085,7 @@ public class MultiverseService implements MultiverseProvider {
      * @param locked     {@code true} to lock the world to build mode / operators
      * @return a future containing {@code true} if the world exists and was updated
      */
+    @Override
     public @NotNull CompletableFuture<Boolean> setBuildLocked(@NotNull String identifier,
                                                               boolean locked) {
         return getWorldEntity(identifier).thenCompose(opt -> {

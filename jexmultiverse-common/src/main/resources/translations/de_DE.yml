@@ -181,7 +181,7 @@ spawn:
   teleport_failed: "<#F87171>[X]</#F87171> <#94A3B8>Der Teleport zum Spawn ist fehlgeschlagen. Versuch es noch einmal.</#94A3B8>"
 
 jexcommand:
-  usage: "<#94A3B8>Nutzung: <#F1F5F9>{usage}</#F1F5F9></#94A3B8>"
+  usage: "<#94A3B8>Nutzung: <#F1F5F9>/{command} {usage}</#F1F5F9></#94A3B8>"
   error:
     missing-argument: "<#F87171>[X]</#F87171> <#94A3B8>Fehlendes Argument <#F1F5F9>{name}</#F1F5F9> (<#F1F5F9>{type}</#F1F5F9>).</#94A3B8>"
     too-many-arguments: "<#F87171>[X]</#F87171> <#94A3B8>Zu viele Argumente.</#94A3B8>"
