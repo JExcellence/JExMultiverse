@@ -7,6 +7,7 @@ import de.jexcellence.multiverse.database.entity.Plot;
 import de.jexcellence.multiverse.service.PlotFlag;
 import de.jexcellence.multiverse.view.MultiverseCards;
 import de.jexcellence.multiverse.view.PlotActions;
+import de.jexcellence.multiverse.view.PlotFlagCards;
 import org.bukkit.entity.Player;
 import org.geysermc.cumulus.form.CustomForm;
 import org.geysermc.cumulus.form.Form;
@@ -17,6 +18,7 @@ import org.geysermc.floodgate.api.FloodgateApi;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -81,7 +83,8 @@ public final class PlotForms {
      * @param plot   the plot
      */
     public void openFlags(@NotNull Player player, @NotNull Plot plot) {
-        PlotFlag[] flags = PlotFlag.values();
+        PlotFlag[] flags = Arrays.stream(PlotFlag.values())
+                .filter(flag -> PlotFlagCards.hasEffect(plot, flag)).toArray(PlotFlag[]::new);
         if (!PlotActions.canManage(player, plot)) {
             sendReadOnlyFlags(player, plot, flags);
             return;

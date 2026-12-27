@@ -7,6 +7,8 @@ import de.jexcellence.multiverse.database.entity.Plot;
 import de.jexcellence.multiverse.service.PlotFlag;
 import de.jexcellence.multiverse.service.PlotService;
 import net.kyori.adventure.text.Component;
+import org.bukkit.Bukkit;
+import org.bukkit.GameRules;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
@@ -20,7 +22,7 @@ import java.util.List;
  * @author JExcellence
  * @since 3.8.0
  */
-final class PlotFlagCards {
+public final class PlotFlagCards {
 
     private static final String KEY = MultiverseCards.ROOT + "plot_flags.";
 
@@ -28,7 +30,24 @@ final class PlotFlagCards {
     }
 
     /**
-     * The card of one flag: its name with the state behind it, what it does and what a click does.
+     * Whether a flag changes anything in the world of the plot. Without natural monsters in the world the monster flag
+     * does not.
+     *
+     * @param plot the plot
+     * @param flag the flag
+     * @return false when the flag has no effect there
+     */
+    public static boolean hasEffect(@NotNull Plot plot, @NotNull PlotFlag flag) {
+        if (flag != PlotFlag.MOB_SPAWNING) {
+            return true;
+        }
+        var world = Bukkit.getWorld(plot.getWorldName());
+        return world == null || !Boolean.FALSE.equals(world.getGameRuleValue(GameRules.SPAWN_MONSTERS));
+    }
+
+    /**
+     * The card of one flag: its name with the state behind it and what it does. Without the drawn slider below it, the
+     * card also says what a click does.
      *
      * @param player  the viewer
      * @param plot    the plot
@@ -43,7 +62,7 @@ final class PlotFlagCards {
 
     /**
      * The switch below a flag's card: green while the flag is on, grey while it is off. A viewer who may not change
-     * the plot sees it with a padlock.
+     * the plot sees it with a padlock, and a flag without effect has a pale switch without a side.
      *
      * @param player  the viewer
      * @param plot    the plot
@@ -53,6 +72,10 @@ final class PlotFlagCards {
      */
     static @NotNull ItemStack lever(@NotNull Player player, @NotNull Plot plot, @NotNull PlotService service,
                                     @NotNull PlotFlag flag) {
+        if (!hasEffect(plot, flag)) {
+            return describe(GensPanel.icon(player, "switch_disabled", new ItemStack(Material.LIGHT_GRAY_DYE)),
+                    player, plot, service, flag);
+        }
         String drawn = service.getFlag(plot, flag) ? "switch_on" : "switch_off";
         ItemStack base = PlotActions.canManage(player, plot)
                 ? GensPanel.icon(player, drawn, new ItemStack(service.getFlag(plot, flag) ? Material.LIME_DYE : Material.GRAY_DYE))
@@ -63,16 +86,18 @@ final class PlotFlagCards {
     private static @NotNull ItemStack describe(@NotNull ItemStack base, @NotNull Player player, @NotNull Plot plot,
                                                @NotNull PlotService service, @NotNull PlotFlag flag) {
         String key = KEY + "flag." + flag.key();
-        boolean enabled = service.getFlag(plot, flag);
-        Component action = PlotActions.canManage(player, plot)
-                ? MultiverseCards.click(player, false, KEY + (enabled ? "switch-off" : "switch-on"))
-                : MultiverseCards.ownerOnly(player);
+        boolean effect = hasEffect(plot, flag);
+        boolean enabled = effect && service.getFlag(plot, flag);
+        List<Component> action = !effect ? List.of(MultiverseCards.locked(player, "no-effect"))
+                : !PlotActions.canManage(player, plot) ? List.of(MultiverseCards.ownerOnly(player))
+                : GensPanel.active(player) ? List.of()
+                : List.of(MultiverseCards.click(player, false, KEY + (enabled ? "switch-off" : "switch-on")));
         Component name = MultiverseCards.ic(MultiverseCards.msg(KEY + "name")
                 .with("flag", MultiverseCards.flagName(player, flag.key())), player);
         return MultiverseCards.card(base, name.append(MultiverseCards.stateTag(player, enabled)),
                 CardLore.create()
                         .block(MultiverseCards.paragraphOf(player, key + (enabled ? ".allowed" : ".blocked")))
-                        .block(List.of(action))
+                        .block(action)
                         .build());
     }
 

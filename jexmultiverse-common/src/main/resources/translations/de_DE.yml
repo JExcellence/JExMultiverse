@@ -303,6 +303,7 @@ mv_gui:
       world-editor: 'Zurück zum Welt-Editor.'
     locked:
       only-owner: 'Nur der Besitzer kann das ändern'
+      no-effect: 'Hat in dieser Welt keine Wirkung'
     close:
       name: '<#F1F5F9>✘ Schließen</#F1F5F9>'
       description: 'Schließt dieses Menü.'

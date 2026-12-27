@@ -303,6 +303,7 @@ mv_gui:
       world-editor: 'Back to the world editor.'
     locked:
       only-owner: 'Only the plot owner can change this'
+      no-effect: 'Has no effect in this world'
     close:
       name: '<#F1F5F9>✘ Close</#F1F5F9>'
       description: 'Closes this menu.'
