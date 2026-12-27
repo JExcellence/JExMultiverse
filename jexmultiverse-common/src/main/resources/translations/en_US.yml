@@ -219,7 +219,6 @@ mv_gui:
     section:
       world: 'World'
     label:
-      server-default: 'Server default'
       position: 'Position'
       may-build: 'May build'
       locked-out: 'Locked out'

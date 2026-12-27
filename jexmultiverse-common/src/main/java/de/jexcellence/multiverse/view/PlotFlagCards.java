@@ -28,7 +28,7 @@ final class PlotFlagCards {
     }
 
     /**
-     * The card of one flag: what it does, its state, where the value comes from and what a click does.
+     * The card of one flag: its name with the state behind it, what it does and what a click does.
      *
      * @param player  the viewer
      * @param plot    the plot
@@ -67,20 +67,13 @@ final class PlotFlagCards {
         Component action = PlotActions.canManage(player, plot)
                 ? MultiverseCards.click(player, false, KEY + (enabled ? "switch-off" : "switch-on"))
                 : MultiverseCards.ownerOnly(player);
-        return MultiverseCards.card(base,
-                MultiverseCards.ic(MultiverseCards.msg(KEY + "name")
-                        .with("flag", MultiverseCards.flagName(player, flag.key())), player),
+        Component name = MultiverseCards.ic(MultiverseCards.msg(KEY + "name")
+                .with("flag", MultiverseCards.flagName(player, flag.key())), player);
+        return MultiverseCards.card(base, name.append(MultiverseCards.stateTag(player, enabled)),
                 CardLore.create()
                         .block(MultiverseCards.paragraphOf(player, key + (enabled ? ".allowed" : ".blocked")))
-                        .rows(List.of(
-                                MultiverseCards.row(player, "now", state(player, enabled)),
-                                MultiverseCards.row(player, "server-default", state(player, flag.defaultValue()))))
                         .block(List.of(action))
                         .build());
-    }
-
-    private static @NotNull String state(@NotNull Player player, boolean enabled) {
-        return MultiverseCards.word(player, enabled ? "ok" : "bad", enabled ? "switched-on" : "switched-off");
     }
 
     private static @NotNull Material icon(@NotNull PlotFlag flag) {
