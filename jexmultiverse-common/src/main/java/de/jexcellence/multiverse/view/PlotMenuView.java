@@ -1,6 +1,7 @@
 package de.jexcellence.multiverse.view;
 
 import de.jexcellence.jexplatform.gui.component.CardLore;
+import de.jexcellence.jexplatform.gui.style.GensPanel;
 import de.jexcellence.jexplatform.gui.style.LockedIcon;
 import de.jexcellence.multiverse.database.entity.MemberRole;
 import de.jexcellence.multiverse.database.entity.Plot;
@@ -51,6 +52,11 @@ public class PlotMenuView extends MultiverseBaseView {
     @Override
     protected String translationKey() {
         return "mv_gui.plot_menu";
+    }
+
+    @Override
+    protected GensPanel gensPanel() {
+        return GensPanel.PLOT;
     }
 
     @Override

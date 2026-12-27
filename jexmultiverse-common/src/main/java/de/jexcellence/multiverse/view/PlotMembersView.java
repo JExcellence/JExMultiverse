@@ -2,6 +2,7 @@ package de.jexcellence.multiverse.view;
 
 import de.jexcellence.jexplatform.gui.component.CardLore;
 import de.jexcellence.jexplatform.gui.component.FilterHopperButton;
+import de.jexcellence.jexplatform.gui.style.GensPanel;
 import de.jexcellence.multiverse.database.entity.MemberRole;
 import de.jexcellence.multiverse.database.entity.Plot;
 import de.jexcellence.multiverse.service.MultiverseService;
@@ -44,6 +45,11 @@ public class PlotMembersView extends MultiverseBaseView {
     @Override
     protected String translationKey() {
         return "mv_gui.plot_members";
+    }
+
+    @Override
+    protected GensPanel gensPanel() {
+        return GensPanel.PLOT_MEMBERS;
     }
 
     @Override

@@ -1,6 +1,7 @@
 package de.jexcellence.multiverse.view;
 
 import de.jexcellence.jexplatform.gui.component.CardLore;
+import de.jexcellence.jexplatform.gui.style.GensPanel;
 import de.jexcellence.jexplatform.gui.style.LockedIcon;
 import de.jexcellence.multiverse.database.entity.Plot;
 import de.jexcellence.multiverse.service.MultiverseService;
@@ -41,6 +42,11 @@ public class PlotFlagsView extends MultiverseBaseView {
     @Override
     protected String translationKey() {
         return "mv_gui.plot_flags";
+    }
+
+    @Override
+    protected GensPanel gensPanel() {
+        return GensPanel.PLOT_FLAGS;
     }
 
     @Override

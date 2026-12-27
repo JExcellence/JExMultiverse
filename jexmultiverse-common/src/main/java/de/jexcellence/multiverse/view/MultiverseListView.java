@@ -2,6 +2,7 @@ package de.jexcellence.multiverse.view;
 
 import de.jexcellence.jexplatform.gui.component.CardLore;
 import de.jexcellence.jexplatform.gui.component.FilterHopperButton;
+import de.jexcellence.jexplatform.gui.style.GensPanel;
 import de.jexcellence.jexplatform.scheduler.PlatformScheduler;
 import de.jexcellence.multiverse.database.entity.MVWorld;
 import de.jexcellence.multiverse.factory.WorldFactory;
@@ -49,6 +50,11 @@ public class MultiverseListView extends MultiverseBaseView {
     @Override
     protected String translationKey() {
         return "mv_gui.world_list";
+    }
+
+    @Override
+    protected GensPanel gensPanel() {
+        return GensPanel.WORLDS;
     }
 
     @Override

@@ -2,6 +2,7 @@ package de.jexcellence.multiverse.view;
 
 import de.jexcellence.jexplatform.gui.component.CardLore;
 import de.jexcellence.jexplatform.gui.component.FilterHopperButton;
+import de.jexcellence.jexplatform.gui.style.GensPanel;
 import de.jexcellence.multiverse.database.entity.MVWorld;
 import de.jexcellence.multiverse.factory.WorldFactory;
 import me.devnatan.inventoryframework.context.OpenContext;
@@ -55,6 +56,11 @@ public class MultiverseGameRulesView extends MultiverseBaseView {
     @Override
     protected String translationKey() {
         return "mv_gui.gamerules";
+    }
+
+    @Override
+    protected GensPanel gensPanel() {
+        return GensPanel.GAME_RULES;
     }
 
     @Override
