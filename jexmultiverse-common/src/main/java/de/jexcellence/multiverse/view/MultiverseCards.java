@@ -118,7 +118,12 @@ public final class MultiverseCards {
 
     /** The reason line of a card the viewer may not use: {@code [X] Only the plot owner can change this}. */
     public static @NotNull Component ownerOnly(@Nullable Player viewer) {
-        return ic(msg(COMMON + "card.locked").with("text", text(viewer, COMMON + "locked.only-owner")), viewer);
+        return locked(viewer, "only-owner");
+    }
+
+    /** The line that says why something cannot be changed ({@code locked.<reason>}). */
+    public static @NotNull Component locked(@Nullable Player viewer, @NotNull String reason) {
+        return ic(msg(COMMON + "card.locked").with("text", text(viewer, COMMON + "locked." + reason)), viewer);
     }
 
     /** A highlighted plain value. */

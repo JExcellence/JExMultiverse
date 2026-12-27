@@ -108,7 +108,7 @@ public class PlotMenuView extends MultiverseBaseView {
             int lever = levers[i];
             var cardSlot = render.slot(card, PlotFlagCards.card(player, plot, service, flag));
             var leverSlot = render.slot(lever, PlotFlagCards.lever(player, plot, service, flag));
-            if (!manage) {
+            if (!manage || !PlotFlagCards.hasEffect(plot, flag)) {
                 continue;
             }
             Consumer<SlotClickContext> toggle = click -> {
