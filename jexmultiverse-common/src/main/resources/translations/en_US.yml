@@ -321,10 +321,6 @@ mv_gui:
       name: '<#F1F5F9>Members</#F1F5F9>'
       description: 'Players you trusted to build and players you denied entry.'
       action: 'Click to open'
-    flags:
-      name: '<#F1F5F9>Flags</#F1F5F9>'
-      description: 'Rules for this plot: PvP, mobs, explosions, fire, entry and more.'
-      action: 'Click to open'
     home:
       name: '<#F1F5F9>Teleport home</#F1F5F9>'
       description: 'Takes you to the centre of this plot.'
@@ -337,10 +333,6 @@ mv_gui:
       description: 'Releases this plot. Members, flags and the wall colour are removed. This cannot be undone.'
       action: 'Shift-click to unclaim'
   plot_flags:
-    title: '<#FB923C>Plot flags</#FB923C> <dark_gray>|</dark_gray> <gray>{grid_x}, {grid_z}</gray>'
-    header:
-      name: '<#FB923C>Flags of plot {grid_x}, {grid_z}</#FB923C>'
-      description: 'Click a flag to switch it. Changes apply at once.'
     turn-on: 'Click to enable'
     turn-off: 'Click to disable'
     flag:

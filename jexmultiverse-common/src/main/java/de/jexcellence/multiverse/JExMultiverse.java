@@ -42,7 +42,6 @@ import de.jexcellence.multiverse.service.MultiverseService;
 import de.jexcellence.multiverse.view.MultiverseEditorView;
 import de.jexcellence.multiverse.view.MultiverseGameRulesView;
 import de.jexcellence.multiverse.view.MultiverseListView;
-import de.jexcellence.multiverse.view.PlotFlagsView;
 import de.jexcellence.multiverse.view.PlotMembersView;
 import de.jexcellence.multiverse.view.PlotMenuView;
 import me.devnatan.inventoryframework.ViewFrame;
@@ -344,7 +343,6 @@ public abstract class JExMultiverse {
                 .with(new MultiverseListView())
                 .with(new PlotMenuView())
                 .with(new PlotMembersView())
-                .with(new PlotFlagsView())
                 .defaultConfig(config -> {
                     config.cancelOnClick();
                     config.cancelOnDrag();

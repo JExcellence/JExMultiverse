@@ -321,10 +321,6 @@ mv_gui:
       name: '<#F1F5F9>Mitglieder</#F1F5F9>'
       description: 'Spieler, denen du vertraust, und Spieler, die du gesperrt hast.'
       action: 'Klicken zum Öffnen'
-    flags:
-      name: '<#F1F5F9>Flags</#F1F5F9>'
-      description: 'Regeln für diesen Plot: PvP, Mobs, Explosionen, Feuer, Zutritt und mehr.'
-      action: 'Klicken zum Öffnen'
     home:
       name: '<#F1F5F9>Zum Plot teleportieren</#F1F5F9>'
       description: 'Bringt dich in die Mitte dieses Plots.'
@@ -337,10 +333,6 @@ mv_gui:
       description: 'Gibt diesen Plot frei. Mitglieder, Flags und die Wandfarbe werden entfernt. Das lässt sich nicht rückgängig machen.'
       action: 'Shift-Klick zum Freigeben'
   plot_flags:
-    title: '<#FB923C>Plot-Flags</#FB923C> <dark_gray>|</dark_gray> <gray>{grid_x}, {grid_z}</gray>'
-    header:
-      name: '<#FB923C>Flags von Plot {grid_x}, {grid_z}</#FB923C>'
-      description: 'Klicke auf eine Flag, um sie umzuschalten. Änderungen gelten sofort.'
     turn-on: 'Klicken zum Aktivieren'
     turn-off: 'Klicken zum Deaktivieren'
     flag:

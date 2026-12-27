@@ -95,6 +95,23 @@ public final class MultiverseLayout {
         return slots;
     }
 
+    /**
+     * The slots of a row that uses all nine columns, split into two halves at the edges.
+     *
+     * @param count how many cards, at most nine
+     * @param row   the zero-based row
+     * @return the slots
+     */
+    public static int @NotNull [] splitRow(int count, int row) {
+        int cards = Math.clamp(count, 0, ROW_WIDTH);
+        int left = cards / 2;
+        int[] slots = new int[cards];
+        for (int i = 0; i < cards; i++) {
+            slots[i] = row * ROW_WIDTH + (i < left ? i : ROW_WIDTH - cards + i);
+        }
+        return slots;
+    }
+
     /** Returns the page count for {@code entries} body cards (at least one). */
     public static int pageCount(int entries) {
         return Math.max(1, (entries + PAGE_SIZE - 1) / PAGE_SIZE);

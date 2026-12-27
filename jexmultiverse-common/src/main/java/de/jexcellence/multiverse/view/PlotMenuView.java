@@ -10,6 +10,7 @@ import de.jexcellence.multiverse.service.PlotFlag;
 import de.jexcellence.multiverse.service.PlotService;
 import me.devnatan.inventoryframework.context.OpenContext;
 import me.devnatan.inventoryframework.context.RenderContext;
+import me.devnatan.inventoryframework.context.SlotClickContext;
 import me.devnatan.inventoryframework.state.State;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
@@ -20,10 +21,11 @@ import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
- * The {@code /plot menu} hub: a header card with the plot's owner, location and members, and four cards that
- * open the members list, open the flags, teleport to the plot centre and unclaim the plot (shift-click).
+ * The {@code /plot menu} page: a header card with the plot's owner, location and members, every flag with its
+ * switch, and the cards that open the members list, teleport to the plot centre and unclaim the plot (shift-click).
  *
  * <p>Required initial-data keys: {@code plugin}, {@code plot}, {@code service}, {@code multiverse}.
  *
@@ -42,7 +44,10 @@ public class PlotMenuView extends MultiverseBaseView {
     private static final String GRID_Z = "grid_z";
     private static final String DESCRIPTION = ".description";
     private static final String NAME = ".name";
-    private static final int HUB_ROW = 2;
+    private static final int FLAG_ROW = 2;
+    private static final int SLOT_MEMBERS = 47;
+    private static final int SLOT_HOME = 49;
+    private static final int SLOT_UNCLAIM = 51;
 
     private final State<JavaPlugin> pluginState = initialState(DATA_PLUGIN);
     private final State<Plot> plotState = initialState(DATA_PLOT);
@@ -73,17 +78,15 @@ public class PlotMenuView extends MultiverseBaseView {
         Map<String, Object> data = dataMap(plot, pluginState.get(render), service, mvState.get(render));
 
         render.slot(MultiverseLayout.SLOT_HEADER, header(player, plot, service));
-        int[] hub = MultiverseLayout.spacedRow(4, HUB_ROW);
-        render.slot(hub[0], membersCard(player, plot, service))
+        renderFlags(render, player, plot, service, actions);
+        render.slot(SLOT_MEMBERS, membersCard(player, plot, service))
                 .onClick(click -> click.openForPlayer(PlotMembersView.class, data));
-        render.slot(hub[1], flagsCard(player, plot, actions))
-                .onClick(click -> click.openForPlayer(PlotFlagsView.class, data));
-        renderHome(render, player, plot, actions, hub[2]);
+        renderHome(render, player, plot, actions);
         if (!PlotActions.canManage(player, plot)) {
-            render.slot(hub[3], lockedUnclaimCard(player));
+            render.slot(SLOT_UNCLAIM, lockedUnclaimCard(player));
             return;
         }
-        render.slot(hub[3], unclaimCard(player)).onClick(click -> {
+        render.slot(SLOT_UNCLAIM, unclaimCard(player)).onClick(click -> {
             if (click.isShiftClick()) {
                 click.closeForPlayer();
                 actions.unclaim(click.getPlayer(), plot);
@@ -91,13 +94,40 @@ public class PlotMenuView extends MultiverseBaseView {
         });
     }
 
+    private void renderFlags(@NotNull RenderContext render, @NotNull Player player, @NotNull Plot plot,
+                             @NotNull PlotService service, @NotNull PlotActions actions) {
+        PlotFlag[] flags = PlotFlag.values();
+        int[] cards = MultiverseLayout.splitRow(flags.length, FLAG_ROW);
+        int[] levers = MultiverseLayout.splitRow(flags.length, FLAG_ROW + 1);
+        boolean manage = PlotActions.canManage(player, plot);
+        for (int i = 0; i < cards.length; i++) {
+            PlotFlag flag = flags[i];
+            int card = cards[i];
+            int lever = levers[i];
+            var cardSlot = render.slot(card, PlotFlagCards.card(player, plot, service, flag));
+            var leverSlot = render.slot(lever, PlotFlagCards.lever(player, plot, service, flag));
+            if (!manage) {
+                continue;
+            }
+            Consumer<SlotClickContext> toggle = click -> {
+                Player clicker = click.getPlayer();
+                actions.setFlag(clicker, plot, flag, !service.getFlag(plot, flag), () -> {
+                    click.getClickedContainer().renderItem(card, PlotFlagCards.card(clicker, plot, service, flag));
+                    click.getClickedContainer().renderItem(lever, PlotFlagCards.lever(clicker, plot, service, flag));
+                });
+            };
+            cardSlot.onClick(toggle);
+            leverSlot.onClick(toggle);
+        }
+    }
+
     private void renderHome(@NotNull RenderContext render, @NotNull Player player, @NotNull Plot plot,
-                            @NotNull PlotActions actions, int slot) {
+                            @NotNull PlotActions actions) {
         if (actions.homeOf(plot) == null) {
-            render.slot(slot, MultiverseCards.notice(player, LockedIcon.item(player), KEY + "home.unavailable"));
+            render.slot(SLOT_HOME, MultiverseCards.notice(player, LockedIcon.item(player), KEY + "home.unavailable"));
             return;
         }
-        render.slot(slot, actionCard(player, Material.ENDER_PEARL, "home", List.of()))
+        render.slot(SLOT_HOME, actionCard(player, Material.ENDER_PEARL, "home", List.of()))
                 .onClick(click -> {
                     click.closeForPlayer();
                     actions.teleportHome(click.getPlayer(), plot);
@@ -140,15 +170,6 @@ public class PlotMenuView extends MultiverseBaseView {
         String count = String.valueOf(service.getMembers(plot).size());
         return actionCard(player, Material.PLAYER_HEAD, "members",
                 List.of(MultiverseCards.row(player, "members", MultiverseCards.value(player, count))));
-    }
-
-    private static @NotNull ItemStack flagsCard(@NotNull Player player, @NotNull Plot plot,
-                                                @NotNull PlotActions actions) {
-        String changed = MultiverseCards.msg(MultiverseCards.COMMON + "value.of-total")
-                .with("have", actions.overrides(plot)).with("total", PlotFlag.values().length)
-                .miniMessage(player);
-        return actionCard(player, Material.OAK_SIGN, "flags",
-                List.of(MultiverseCards.row(player, "changed", changed)));
     }
 
     private static @NotNull ItemStack unclaimCard(@NotNull Player player) {
