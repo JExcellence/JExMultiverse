@@ -5,6 +5,7 @@ import com.raindropcentral.commands.v2.argument.ArgumentTypeRegistry;
 import de.jexcellence.jehibernate.config.PropertyLoader;
 import de.jexcellence.jehibernate.core.JEHibernate;
 import de.jexcellence.jexplatform.JExPlatform;
+import de.jexcellence.jexplatform.gui.style.GensPanelOpener;
 import de.jexcellence.jexplatform.logging.JExLogger;
 import de.jexcellence.jexplatform.logging.LogLevel;
 import de.jexcellence.jexplatform.schematic.edit.SchematicEditor;
@@ -41,7 +42,6 @@ import de.jexcellence.multiverse.service.MultiverseService;
 import de.jexcellence.multiverse.view.MultiverseEditorView;
 import de.jexcellence.multiverse.view.MultiverseGameRulesView;
 import de.jexcellence.multiverse.view.MultiverseListView;
-import de.jexcellence.multiverse.view.PlotFlagsView;
 import de.jexcellence.multiverse.view.PlotMembersView;
 import de.jexcellence.multiverse.view.PlotMenuView;
 import me.devnatan.inventoryframework.ViewFrame;
@@ -343,7 +343,6 @@ public abstract class JExMultiverse {
                 .with(new MultiverseListView())
                 .with(new PlotMenuView())
                 .with(new PlotMembersView())
-                .with(new PlotFlagsView())
                 .defaultConfig(config -> {
                     config.cancelOnClick();
                     config.cancelOnDrag();
@@ -439,6 +438,7 @@ public abstract class JExMultiverse {
     private void registerListeners() {
         var pm = Bukkit.getPluginManager();
         pm.registerEvents(new SpawnListener(worldFactory, logger), plugin);
+        pm.registerEvents(new GensPanelOpener(), plugin);
         pm.registerEvents(new PlotProtectionListener(plotService, multiverseService), plugin);
         pm.registerEvents(new PlotFlagListener(plotService), plugin);
         pm.registerEvents(new SelectionWandListener(selectionService), plugin);

@@ -268,7 +268,7 @@ Boolean overrides per plot. Default is the listed value when no override is set.
 | `liquid-flow` | `false` | When `false`, water and lava can't flow into the plot - useful for protected builds adjacent to fluids. |
 | `ice-form-melt` | `false` | When `false`, ice and snow stay where they're placed - they neither melt in warm biomes nor form in cold ones. |
 
-CLI: `/plot flag set pvp true`, `/plot flag remove pvp`, `/plot flag list`. GUI: `/plot menu` → flags slot (4×2 grid of toggle slots).
+CLI: `/plot flag set pvp true`, `/plot flag remove pvp`, `/plot flag list`. GUI: `/plot menu`, one card and one switch per flag.
 
 ### Custom border
 
@@ -295,19 +295,13 @@ The combined group size is capped by `jexplots.merge.<n>` (highest matching) or 
 
 ### GUI menu
 
-`/plot menu` opens a 3-row hub:
+`/plot menu` shows the whole plot on one page:
 
-```
-.   .   .   . [owner head] .   .   .   .
-.  [members] [flags] [home] [unclaim]  .
-.   .   .   .   .   .   .   .   .
-```
-
-- **Owner head** - player skin, lore shows owner / world / grid coords / trusted+denied counts / merged Y/N.
+- **Owner head** - lore shows owner / world / grid coords / trusted+denied counts / merged Y/N.
+- **Flags** - one card per flag with a switch below, green while the flag is on. A click on either flips the value in place; lore reflects effective value + (default/override).
 - **Members** - paginated player heads of trusted (green) and denied (red) members. Click an entry to remove the role.
-- **Flags** - one toggle slot per flag. Click flips the value and updates the slot in place; lore reflects effective value + (default/override).
 - **Home** - teleport to plot center, closes the menu.
-- **Unclaim** - release the plot.
+- **Unclaim** - release the plot (shift-click).
 
 Adding members stays as `/plot trust <player>` and `/plot deny <player>` because the offline-player tab completion is smoother on the command line.
 

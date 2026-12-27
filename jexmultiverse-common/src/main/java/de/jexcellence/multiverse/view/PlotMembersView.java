@@ -2,6 +2,7 @@ package de.jexcellence.multiverse.view;
 
 import de.jexcellence.jexplatform.gui.component.CardLore;
 import de.jexcellence.jexplatform.gui.component.FilterHopperButton;
+import de.jexcellence.jexplatform.gui.style.GensPanel;
 import de.jexcellence.multiverse.database.entity.MemberRole;
 import de.jexcellence.multiverse.database.entity.Plot;
 import de.jexcellence.multiverse.service.MultiverseService;
@@ -44,6 +45,11 @@ public class PlotMembersView extends MultiverseBaseView {
     @Override
     protected String translationKey() {
         return "mv_gui.plot_members";
+    }
+
+    @Override
+    protected GensPanel gensPanel() {
+        return GensPanel.PLOT_MEMBERS;
     }
 
     @Override
@@ -129,7 +135,7 @@ public class PlotMembersView extends MultiverseBaseView {
                         .with("member_name", MultiverseCards.escape(member.name())), player),
                 CardLore.create()
                         .block(MultiverseCards.paragraphOf(player, KEY + "entry." + role))
-                        .block(List.of(MultiverseCards.row(player, "role",
+                        .rows(List.of(MultiverseCards.row(player, "role",
                                 MultiverseCards.word(player, trusted ? "ok" : "bad", role))))
                         .block(List.of(manage
                                 ? MultiverseCards.action(player, KEY + "remove." + role)

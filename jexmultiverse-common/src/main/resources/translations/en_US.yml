@@ -212,12 +212,18 @@ mv_gui:
       section: '<#FDBA74>{name}</#FDBA74>'
       row: '<#94A3B8>{label}</#94A3B8> <dark_gray>|</dark_gray> {value}'
       action: '<#FB923C>▸</#FB923C> <#F1F5F9>{text}</#F1F5F9>'
+      click: '<#FB923C>▸ Click:</#FB923C> <#F1F5F9>{text}</#F1F5F9>'
+      shift-click: '<#FB923C>▸ Shift-click:</#FB923C> <#F1F5F9>{text}</#F1F5F9>'
+      click-glyph: '{glyph} <#F1F5F9>{text}</#F1F5F9>'
       locked: '<#F87171>[X]</#F87171> <#F1F5F9>{text}</#F1F5F9>'
     section:
-      plot: 'Plot'
-      members: 'Members'
       world: 'World'
     label:
+      server-default: 'Server default'
+      position: 'Position'
+      may-build: 'May build'
+      locked-out: 'Locked out'
+      changed-rules: 'Changed rules'
       owner: 'Owner'
       world: 'World'
       grid: 'Grid'
@@ -227,7 +233,6 @@ mv_gui:
       members: 'Members'
       changed: 'Changed flags'
       status: 'Status'
-      source: 'Source'
       role: 'Role'
       type: 'Type'
       environment: 'Environment'
@@ -252,12 +257,14 @@ mv_gui:
       muted: '<#94A3B8>{value}</#94A3B8>'
       of-total: '<#F1F5F9>{have}</#F1F5F9> <#94A3B8>/</#94A3B8> <#F1F5F9>{total}</#F1F5F9>'
     word:
+      switched-on: 'On'
+      switched-off: 'Off'
       enabled: 'Enabled'
       disabled: 'Disabled'
       override: 'Set on this plot'
       default: 'Server default'
-      merged: 'Merged'
       standalone: 'Standalone'
+      merged: 'Merged'
       trusted: 'Trusted'
       denied: 'Denied'
       unlimited: '∞'
@@ -296,7 +303,7 @@ mv_gui:
       world-list: 'Back to the world list.'
       world-editor: 'Back to the world editor.'
     locked:
-      owner-only: 'Owner only'
+      only-owner: 'Only the plot owner can change this'
     close:
       name: '<#F1F5F9>✘ Close</#F1F5F9>'
       description: 'Closes this menu.'
@@ -316,58 +323,50 @@ mv_gui:
     title: '<#FB923C>Plot</#FB923C> <dark_gray>|</dark_gray> <gray>{grid_x}, {grid_z}</gray>'
     header:
       name: '<#FB923C>{owner_name}''s plot</#FB923C>'
-      description: 'Manage who may build here, the plot rules and the plot itself.'
     members:
       name: '<#F1F5F9>Members</#F1F5F9>'
-      description: 'Players you trusted to build and players you denied entry.'
-      action: 'Click to open'
-    flags:
-      name: '<#F1F5F9>Flags</#F1F5F9>'
-      description: 'Rules for this plot: PvP, mobs, explosions, fire, entry and more.'
-      action: 'Click to open'
+      summary: 'Who may build here and who may not come in.'
+      click: 'Show members'
     home:
       name: '<#F1F5F9>Teleport home</#F1F5F9>'
-      description: 'Takes you to the centre of this plot.'
-      action: 'Click to teleport'
+      summary: 'Brings you to the middle of this plot.'
+      click: 'Teleport'
       unavailable:
         name: '<#F87171>Teleport home</#F87171>'
         description: 'The plot world is not loaded right now, so the teleport is not available.'
     unclaim:
       name: '<#F87171>Unclaim plot</#F87171>'
-      description: 'Releases this plot. Members, flags and the wall colour are removed. This cannot be undone.'
-      action: 'Shift-click to unclaim'
+      summary: 'Gives the plot back. Members, rules and wall colour are lost for good.'
+      click: 'Give up the plot'
   plot_flags:
-    title: '<#FB923C>Plot flags</#FB923C> <dark_gray>|</dark_gray> <gray>{grid_x}, {grid_z}</gray>'
-    header:
-      name: '<#FB923C>Flags of plot {grid_x}, {grid_z}</#FB923C>'
-      description: 'Click a flag to switch it. Changes apply at once.'
-    turn-on: 'Click to enable'
-    turn-off: 'Click to disable'
+    title: '<#F1F5F9>{flag}</#F1F5F9>'
+    switch-on: 'Turn on'
+    switch-off: 'Turn off'
     flag:
       pvp:
-        name: '<#F1F5F9>PvP</#F1F5F9>'
-        description: 'Players can fight each other on this plot.'
+        allowed: 'Players can fight each other here.'
+        blocked: 'Nobody can hurt other players here.'
       mob-spawning:
-        name: '<#F1F5F9>Mob spawning</#F1F5F9>'
-        description: 'Hostile mobs spawn naturally on this plot.'
+        allowed: 'Monsters spawn in dark spots.'
+        blocked: 'No monsters spawn on this plot.'
       explosion:
-        name: '<#F1F5F9>Explosions</#F1F5F9>'
-        description: 'Creepers and TNT break blocks on this plot.'
+        allowed: 'Creepers and TNT destroy blocks.'
+        blocked: 'Explosions do not damage blocks.'
       fire-spread:
-        name: '<#F1F5F9>Fire spread</#F1F5F9>'
-        description: 'Fire spreads and burns blocks on this plot.'
+        allowed: 'Fire spreads and burns blocks.'
+        blocked: 'Fire does not spread or burn blocks.'
       keep-inventory:
-        name: '<#F1F5F9>Keep inventory</#F1F5F9>'
-        description: 'Players keep their items and XP when they die here.'
+        allowed: 'Whoever dies here keeps items and XP.'
+        blocked: 'Whoever dies here drops their items.'
       entry:
-        name: '<#F1F5F9>Public entry</#F1F5F9>'
-        description: 'Everyone may enter. When disabled, only the owner and trusted members can.'
+        allowed: 'Everyone can visit this plot.'
+        blocked: 'Only the owner and trusted players can enter.'
       liquid-flow:
-        name: '<#F1F5F9>Liquid flow</#F1F5F9>'
-        description: 'Water and lava flow inside this plot.'
+        allowed: 'Water and lava flow freely.'
+        blocked: 'Water and lava do not spread.'
       ice-form-melt:
-        name: '<#F1F5F9>Ice and snow</#F1F5F9>'
-        description: 'Ice and snow form and melt with biome and light level.'
+        allowed: 'Ice and snow form and melt.'
+        blocked: 'Ice and snow stay as they are.'
   plot_members:
     title: '<#FB923C>Plot members</#FB923C> <dark_gray>|</dark_gray> <gray>{grid_x}, {grid_z}</gray>'
     filter:
@@ -478,15 +477,15 @@ mv_gui:
     row: '{label}: {value}'
     flag:
       pvp: 'PvP'
-      mob-spawning: 'Mob spawning'
+      mob-spawning: 'Monsters'
       explosion: 'Explosions'
       fire-spread: 'Fire spread'
-      keep-inventory: 'Keep inventory'
-      entry: 'Public entry'
-      liquid-flow: 'Liquid flow'
+      keep-inventory: 'Keep items'
+      entry: 'Visitors'
+      liquid-flow: 'Water and lava'
       ice-form-melt: 'Ice and snow'
     plot:
-      owner-only: 'Only the plot owner can change this.'
+      only-owner: 'Only the plot owner can change this'
       back: 'Back'
       menu:
         title: 'Plot {grid_x}, {grid_z}'
