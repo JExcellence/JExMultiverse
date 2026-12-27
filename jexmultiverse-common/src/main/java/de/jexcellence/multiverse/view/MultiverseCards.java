@@ -109,6 +109,13 @@ public final class MultiverseCards {
         return ic(msg(COMMON + line).with("glyph", glyph.orElse("")).with("text", text(viewer, key)), viewer);
     }
 
+    /** The state of a setting behind its name: the drawn ON or OFF tag on AuraGens, the coloured word elsewhere. */
+    public static @NotNull Component stateTag(@NotNull Player viewer, boolean on) {
+        String tag = GensPanel.stateTag(viewer, on)
+                .orElseGet(() -> word(viewer, on ? "ok" : "bad", on ? "switched-on" : "switched-off"));
+        return MINI.deserialize(" " + tag).decoration(TextDecoration.ITALIC, false);
+    }
+
     /** The reason line of a card the viewer may not use: {@code [X] Only the plot owner can change this}. */
     public static @NotNull Component ownerOnly(@Nullable Player viewer) {
         return ic(msg(COMMON + "card.locked").with("text", text(viewer, COMMON + "locked.only-owner")), viewer);
@@ -229,10 +236,11 @@ public final class MultiverseCards {
             String key = i == active ? COMMON + "filter.option-active" : COMMON + "filter.option";
             options.add(ic(msg(key).with(PARAM_NAME, optionLabels.get(i)), viewer));
         }
-        return card(FilterHopperButton.ICON, ic(viewer, COMMON + "filter.name"),
+        ItemStack item = card(FilterHopperButton.ICON, ic(viewer, COMMON + "filter.name"),
                 CardLore.create()
                         .section(ic(viewer, COMMON + "filter.title"), options)
                         .block(List.of(ic(viewer, COMMON + "filter.action")))
                         .build());
+        return FilterHopperButton.withSelection(item, active, optionLabels.size());
     }
 }
