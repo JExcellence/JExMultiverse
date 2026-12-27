@@ -339,7 +339,7 @@ mv_gui:
       summary: 'Gives the plot back. Members, rules and wall colour are lost for good.'
       click: 'Give up the plot'
   plot_flags:
-    title: '<#F1F5F9>{flag}</#F1F5F9>'
+    name: '<#F1F5F9>{flag}</#F1F5F9>'
     switch-on: 'Turn on'
     switch-off: 'Turn off'
     flag:
@@ -475,7 +475,7 @@ mv_gui:
       description: 'No gamerule matches this filter.'
   bedrock:
     row: '{label}: {value}'
-    flag:
+    rule:
       pvp: 'PvP'
       mob-spawning: 'Monsters'
       explosion: 'Explosions'

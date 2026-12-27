@@ -339,7 +339,7 @@ mv_gui:
       summary: 'Gibt den Plot zurück. Mitglieder, Regeln und Wandfarbe sind endgültig weg.'
       click: 'Plot aufgeben'
   plot_flags:
-    title: '<#F1F5F9>{flag}</#F1F5F9>'
+    name: '<#F1F5F9>{flag}</#F1F5F9>'
     switch-on: 'Einschalten'
     switch-off: 'Ausschalten'
     flag:
@@ -475,7 +475,7 @@ mv_gui:
       description: 'Keine Spielregel passt zu diesem Filter.'
   bedrock:
     row: '{label}: {value}'
-    flag:
+    rule:
       pvp: 'PvP'
       mob-spawning: 'Monster'
       explosion: 'Explosionen'
