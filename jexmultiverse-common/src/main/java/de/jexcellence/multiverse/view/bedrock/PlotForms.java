@@ -90,7 +90,7 @@ public final class PlotForms {
                 .title(gridText(player, KEY + "flags.title", plot))
                 .label(text(player, KEY + "flags.intro"));
         for (PlotFlag flag : flags) {
-            form.toggle(text(player, MultiverseCards.ROOT + "bedrock.flag." + flag.key()),
+            form.toggle(text(player, MultiverseCards.ROOT + "bedrock.rule." + flag.key()),
                     actions.plots().getFlag(plot, flag));
         }
         form.validResultHandler(response -> onPlayer(player, () -> applyFlags(player, plot, flags, response)));
@@ -103,7 +103,7 @@ public final class PlotForms {
         for (PlotFlag flag : flags) {
             String state = actions.plots().getFlag(plot, flag) ? "enabled" : "disabled";
             lines.add(msg(MultiverseCards.ROOT + "bedrock.row")
-                    .with("label", text(player, MultiverseCards.ROOT + "bedrock.flag." + flag.key()))
+                    .with("label", text(player, MultiverseCards.ROOT + "bedrock.rule." + flag.key()))
                     .with("value", text(player, MultiverseCards.COMMON + "word." + state))
                     .plain(player));
         }

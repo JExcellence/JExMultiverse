@@ -141,7 +141,7 @@ public final class MultiverseCards {
 
     /** The display name of a plot flag as plain text. */
     public static @NotNull String flagName(@Nullable Player viewer, @NotNull String flagKey) {
-        return text(viewer, ROOT + "bedrock.flag." + flagKey);
+        return text(viewer, ROOT + "bedrock.rule." + flagKey);
     }
 
     /** {@code Enabled} in green or {@code Disabled} in red. */

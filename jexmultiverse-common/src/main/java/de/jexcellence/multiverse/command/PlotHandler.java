@@ -288,7 +288,7 @@ public final class PlotHandler {
             String value = MultiverseCards.state(player, plots.getFlag(plot, flag)) + " "
                     + MultiverseCards.word(player, "muted", source);
             ChatPanels.labelledRow(panel, player,
-                    MultiverseCards.text(player, MultiverseCards.ROOT + "bedrock.flag." + flag.key()), value);
+                    MultiverseCards.text(player, MultiverseCards.ROOT + "bedrock.rule." + flag.key()), value);
         }
         panel.footer(ChatPanels.line(player, PANEL + "flags.footer"));
         panel.send(player);

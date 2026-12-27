@@ -68,7 +68,7 @@ final class PlotFlagCards {
                 ? MultiverseCards.click(player, false, KEY + (enabled ? "switch-off" : "switch-on"))
                 : MultiverseCards.ownerOnly(player);
         return MultiverseCards.card(base,
-                MultiverseCards.ic(MultiverseCards.msg(KEY + "title")
+                MultiverseCards.ic(MultiverseCards.msg(KEY + "name")
                         .with("flag", MultiverseCards.flagName(player, flag.key())), player),
                 CardLore.create()
                         .block(MultiverseCards.paragraphOf(player, key + (enabled ? ".allowed" : ".blocked")))
