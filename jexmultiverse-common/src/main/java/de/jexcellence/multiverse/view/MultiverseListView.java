@@ -10,7 +10,6 @@ import de.jexcellence.multiverse.service.MultiverseService;
 import me.devnatan.inventoryframework.context.RenderContext;
 import me.devnatan.inventoryframework.context.SlotClickContext;
 import me.devnatan.inventoryframework.state.State;
-import net.kyori.adventure.text.Component;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
@@ -137,7 +136,7 @@ public class MultiverseListView extends MultiverseBaseView {
         return MultiverseCards.card(Material.ENDER_EYE, MultiverseCards.ic(player, KEY + "header.name"),
                 CardLore.create()
                         .block(MultiverseCards.paragraphOf(player, KEY + "header.description"))
-                        .block(List.of(
+                        .rows(List.of(
                                 MultiverseCards.row(player, "worlds", MultiverseCards.value(player,
                                         String.valueOf(worlds.size()))),
                                 MultiverseCards.row(player, "loaded", MultiverseCards.tone(player, "ok",
@@ -148,7 +147,7 @@ public class MultiverseListView extends MultiverseBaseView {
     private static @NotNull ItemStack worldCard(@NotNull Player player, @NotNull MVWorld world,
                                                 @NotNull WorldFactory factory) {
         boolean loaded = factory.isWorldLoaded(world.getIdentifier());
-        List<Component> rows = List.of(
+        List<CardLore.Row> rows = List.of(
                 MultiverseCards.row(player, "type", MultiverseCards.word(player, PLAIN,
                         "type-" + world.getType().name().toLowerCase(Locale.ROOT))),
                 MultiverseCards.row(player, "environment", MultiverseCards.word(player, PLAIN,
@@ -162,7 +161,7 @@ public class MultiverseListView extends MultiverseBaseView {
         return MultiverseCards.card(icon(world), MultiverseCards.ic(MultiverseCards.msg(KEY + "entry.name")
                         .with(KEY_WORLD_NAME, MultiverseCards.escape(world.getIdentifier())), player),
                 CardLore.create()
-                        .block(rows)
+                        .rows(rows)
                         .block(List.of(MultiverseCards.action(player, KEY + "entry.left"),
                                 MultiverseCards.action(player, KEY + "entry.right")))
                         .build());

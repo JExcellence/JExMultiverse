@@ -303,7 +303,7 @@ mv_gui:
       world-list: 'Back to the world list.'
       world-editor: 'Back to the world editor.'
     locked:
-      owner-only: 'Owner only'
+      only-owner: 'Only the plot owner can change this'
     close:
       name: '<#F1F5F9>✘ Close</#F1F5F9>'
       description: 'Closes this menu.'
@@ -329,44 +329,44 @@ mv_gui:
       click: 'Show members'
     home:
       name: '<#F1F5F9>Teleport home</#F1F5F9>'
-      summary: 'To the middle of this plot.'
+      summary: 'Brings you to the middle of this plot.'
       click: 'Teleport'
       unavailable:
         name: '<#F87171>Teleport home</#F87171>'
         description: 'The plot world is not loaded right now, so the teleport is not available.'
     unclaim:
       name: '<#F87171>Unclaim plot</#F87171>'
-      summary: 'Gives the plot back. Members, rules and wall colour are gone for good.'
+      summary: 'Gives the plot back. Members, rules and wall colour are lost for good.'
       click: 'Give up the plot'
   plot_flags:
-    name: '<#F1F5F9>{flag}</#F1F5F9> <dark_gray>|</dark_gray> {state}'
+    title: '<#F1F5F9>{flag}</#F1F5F9>'
     switch-on: 'Turn on'
     switch-off: 'Turn off'
     flag:
       pvp:
-        allowed: 'Players can hurt each other.'
-        blocked: 'Players cannot hurt each other.'
+        allowed: 'Players can fight each other here.'
+        blocked: 'Nobody can hurt other players here.'
       mob-spawning:
-        allowed: 'Monsters spawn here in the dark.'
-        blocked: 'No monsters spawn here.'
+        allowed: 'Monsters spawn in dark spots.'
+        blocked: 'No monsters spawn on this plot.'
       explosion:
-        allowed: 'Creepers and TNT break blocks.'
-        blocked: 'Explosions leave every block whole.'
+        allowed: 'Creepers and TNT destroy blocks.'
+        blocked: 'Explosions do not damage blocks.'
       fire-spread:
-        allowed: 'Fire spreads and burns blocks down.'
-        blocked: 'Fire stays where it is and burns nothing.'
+        allowed: 'Fire spreads and burns blocks.'
+        blocked: 'Fire does not spread or burn blocks.'
       keep-inventory:
         allowed: 'Whoever dies here keeps items and XP.'
         blocked: 'Whoever dies here drops their items.'
       entry:
-        allowed: 'Everyone may walk in.'
-        blocked: 'Only the owner and trusted players may walk in.'
+        allowed: 'Everyone can visit this plot.'
+        blocked: 'Only the owner and trusted players can enter.'
       liquid-flow:
-        allowed: 'Water and lava flow inside the plot.'
-        blocked: 'Water and lava stay where they are placed.'
+        allowed: 'Water and lava flow freely.'
+        blocked: 'Water and lava do not spread.'
       ice-form-melt:
         allowed: 'Ice and snow form and melt.'
-        blocked: 'Ice and snow never form or melt.'
+        blocked: 'Ice and snow stay as they are.'
   plot_members:
     title: '<#FB923C>Plot members</#FB923C> <dark_gray>|</dark_gray> <gray>{grid_x}, {grid_z}</gray>'
     filter:
@@ -485,7 +485,7 @@ mv_gui:
       liquid-flow: 'Water and lava'
       ice-form-melt: 'Ice and snow'
     plot:
-      owner-only: 'Only the plot owner can change this.'
+      only-owner: 'Only the plot owner can change this'
       back: 'Back'
       menu:
         title: 'Plot {grid_x}, {grid_z}'

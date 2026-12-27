@@ -4,7 +4,6 @@ import de.jexcellence.jexplatform.gui.component.CardLore;
 import de.jexcellence.jexplatform.gui.style.LockedIcon;
 import de.jexcellence.multiverse.api.BuildLockInteractionMode;
 import de.jexcellence.multiverse.database.entity.MVWorld;
-import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.Difficulty;
 import org.bukkit.Material;
@@ -39,7 +38,7 @@ final class WorldEditorCards {
 
     static @NotNull ItemStack header(@NotNull Player player, @NotNull MVWorld world) {
         boolean loaded = Bukkit.getWorld(world.getIdentifier()) != null;
-        List<Component> rows = List.of(
+        List<CardLore.Row> rows = List.of(
                 MultiverseCards.row(player, "type", MultiverseCards.word(player, PLAIN, typeWord(world))),
                 MultiverseCards.row(player, "environment",
                         MultiverseCards.word(player, PLAIN, environmentWord(world.getEnvironment()))),
@@ -52,7 +51,7 @@ final class WorldEditorCards {
                         .with("world_name", MultiverseCards.escape(world.getIdentifier())), player),
                 CardLore.create()
                         .block(MultiverseCards.paragraphOf(player, KEY + "header.description"))
-                        .section(MultiverseCards.section(player, "world"), rows)
+                        .sectionRows(MultiverseCards.section(player, "world"), rows)
                         .build());
     }
 
@@ -164,7 +163,7 @@ final class WorldEditorCards {
         return MultiverseCards.card(icon, MultiverseCards.ic(player, base + ".name"),
                 CardLore.create()
                         .block(MultiverseCards.paragraphOf(player, base + ".description"))
-                        .block(List.of(MultiverseCards.row(player, label, valueMini)))
+                        .rows(List.of(MultiverseCards.row(player, label, valueMini)))
                         .block(List.of(MultiverseCards.action(player, base + ".action")))
                         .build());
     }
@@ -174,7 +173,7 @@ final class WorldEditorCards {
         return MultiverseCards.card(LockedIcon.item(player), MultiverseCards.ic(player, base + ".name"),
                 CardLore.create()
                         .block(MultiverseCards.paragraphOf(player, base + ".description"))
-                        .block(List.of(MultiverseCards.row(player, "now",
+                        .rows(List.of(MultiverseCards.row(player, "now",
                                 MultiverseCards.word(player, "bad", NOT_LOADED))))
                         .build());
     }

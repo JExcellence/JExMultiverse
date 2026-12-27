@@ -38,13 +38,12 @@ final class PlotFlagCards {
      */
     static @NotNull ItemStack card(@NotNull Player player, @NotNull Plot plot, @NotNull PlotService service,
                                    @NotNull PlotFlag flag) {
-        Icon icon = icon(flag);
-        return describe(GensPanel.icon(player, icon.drawn(), new ItemStack(icon.material())), player, plot, service, flag);
+        return describe(new ItemStack(icon(flag)), player, plot, service, flag);
     }
 
     /**
-     * The switch below a flag's card: green while the flag is on, grey while it is off, locked for a viewer who may
-     * not change the plot.
+     * The switch below a flag's card: green while the flag is on, grey while it is off. A viewer who may not change
+     * the plot sees it with a padlock.
      *
      * @param player  the viewer
      * @param plot    the plot
@@ -54,11 +53,10 @@ final class PlotFlagCards {
      */
     static @NotNull ItemStack lever(@NotNull Player player, @NotNull Plot plot, @NotNull PlotService service,
                                     @NotNull PlotFlag flag) {
-        boolean enabled = service.getFlag(plot, flag);
+        String drawn = service.getFlag(plot, flag) ? "switch_on" : "switch_off";
         ItemStack base = PlotActions.canManage(player, plot)
-                ? GensPanel.icon(player, enabled ? "switch_on" : "switch_off",
-                        new ItemStack(enabled ? Material.LIME_DYE : Material.GRAY_DYE))
-                : LockedIcon.item(player);
+                ? GensPanel.icon(player, drawn, new ItemStack(service.getFlag(plot, flag) ? Material.LIME_DYE : Material.GRAY_DYE))
+                : GensPanel.icon(player, drawn + "_locked", LockedIcon.item(player));
         return describe(base, player, plot, service, flag);
     }
 
@@ -70,12 +68,13 @@ final class PlotFlagCards {
                 ? MultiverseCards.click(player, false, KEY + (enabled ? "switch-off" : "switch-on"))
                 : MultiverseCards.ownerOnly(player);
         return MultiverseCards.card(base,
-                MultiverseCards.ic(MultiverseCards.msg(KEY + "name")
-                        .with("flag", MultiverseCards.flagName(player, flag.key()))
-                        .with("state", state(player, enabled)), player),
+                MultiverseCards.ic(MultiverseCards.msg(KEY + "title")
+                        .with("flag", MultiverseCards.flagName(player, flag.key())), player),
                 CardLore.create()
                         .block(MultiverseCards.paragraphOf(player, key + (enabled ? ".allowed" : ".blocked")))
-                        .block(List.of(MultiverseCards.row(player, "server-default", state(player, flag.defaultValue()))))
+                        .rows(List.of(
+                                MultiverseCards.row(player, "now", state(player, enabled)),
+                                MultiverseCards.row(player, "server-default", state(player, flag.defaultValue()))))
                         .block(List.of(action))
                         .build());
     }
@@ -84,25 +83,16 @@ final class PlotFlagCards {
         return MultiverseCards.word(player, enabled ? "ok" : "bad", enabled ? "switched-on" : "switched-off");
     }
 
-    private static @NotNull Icon icon(@NotNull PlotFlag flag) {
+    private static @NotNull Material icon(@NotNull PlotFlag flag) {
         return switch (flag) {
-            case PVP -> new Icon("raids", Material.DIAMOND_SWORD);
-            case MOB_SPAWNING -> new Icon("flag_monsters", Material.CREEPER_HEAD);
-            case EXPLOSION -> new Icon("flag_explosions", Material.TNT);
-            case FIRE_SPREAD -> new Icon("flag_fire", Material.FIRE_CHARGE);
-            case KEEP_INVENTORY -> new Icon("keeps", Material.CHEST);
-            case ENTRY -> new Icon("flag_visitors", Material.OAK_DOOR);
-            case LIQUID_FLOW -> new Icon("flag_liquids", Material.WATER_BUCKET);
-            case ICE_FORM_MELT -> new Icon("flag_ice", Material.SNOW_BLOCK);
+            case PVP -> Material.DIAMOND_SWORD;
+            case MOB_SPAWNING -> Material.ZOMBIE_HEAD;
+            case EXPLOSION -> Material.TNT;
+            case FIRE_SPREAD -> Material.FLINT_AND_STEEL;
+            case KEEP_INVENTORY -> Material.TOTEM_OF_UNDYING;
+            case ENTRY -> Material.OAK_DOOR;
+            case LIQUID_FLOW -> Material.WATER_BUCKET;
+            case ICE_FORM_MELT -> Material.ICE;
         };
-    }
-
-    /**
-     * How a flag looks.
-     *
-     * @param drawn    the menu icon of the AuraGens pack
-     * @param material the item everywhere else
-     */
-    private record Icon(@NotNull String drawn, @NotNull Material material) {
     }
 }

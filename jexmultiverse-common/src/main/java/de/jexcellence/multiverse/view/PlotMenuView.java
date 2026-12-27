@@ -12,7 +12,6 @@ import me.devnatan.inventoryframework.context.OpenContext;
 import me.devnatan.inventoryframework.context.RenderContext;
 import me.devnatan.inventoryframework.context.SlotClickContext;
 import me.devnatan.inventoryframework.state.State;
-import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
@@ -131,7 +130,7 @@ public class PlotMenuView extends MultiverseBaseView {
             return;
         }
         render.slot(SLOT_HOME, actionCard(player,
-                        GensPanel.icon(player, "home", new ItemStack(Material.ENDER_PEARL)), "home", List.of()))
+                        new ItemStack(Material.ENDER_PEARL), "home", List.of()))
                 .onClick(click -> {
                     click.closeForPlayer();
                     actions.teleportHome(click.getPlayer(), plot);
@@ -153,7 +152,7 @@ public class PlotMenuView extends MultiverseBaseView {
         long changed = Arrays.stream(PlotFlag.values()).filter(flag -> service.hasFlagOverride(plot, flag)).count();
         String rules = MultiverseCards.msg(MultiverseCards.COMMON + "value.of-total")
                 .with("have", changed).with("total", PlotFlag.values().length).miniMessage(player);
-        List<Component> place = new ArrayList<>(List.of(
+        List<CardLore.Row> place = new ArrayList<>(List.of(
                 MultiverseCards.row(player, "world", MultiverseCards.value(player, plot.getWorldName())),
                 MultiverseCards.row(player, "position", MultiverseCards.value(player, grid(plot)))));
         if (plot.getMergedGroupIdString() != null) {
@@ -163,8 +162,8 @@ public class PlotMenuView extends MultiverseBaseView {
                 MultiverseCards.ic(MultiverseCards.msg(KEY + "header.name")
                         .with("owner_name", MultiverseCards.escape(plot.getOwnerName())), player),
                 CardLore.create()
-                        .block(place)
-                        .block(List.of(
+                        .rows(place)
+                        .rows(List.of(
                                 MultiverseCards.row(player, "may-build", MultiverseCards.value(player, String.valueOf(trusted))),
                                 MultiverseCards.row(player, "locked-out", MultiverseCards.value(player, String.valueOf(denied))),
                                 MultiverseCards.row(player, "changed-rules", rules)))
@@ -174,12 +173,12 @@ public class PlotMenuView extends MultiverseBaseView {
     private static @NotNull ItemStack membersCard(@NotNull Player player, @NotNull Plot plot,
                                                   @NotNull PlotService service) {
         String count = String.valueOf(service.getMembers(plot).size());
-        return actionCard(player, GensPanel.icon(player, "coop", new ItemStack(Material.NAME_TAG)), "members",
+        return actionCard(player, new ItemStack(Material.NAME_TAG), "members",
                 List.of(MultiverseCards.row(player, "members", MultiverseCards.value(player, count))));
     }
 
     private static @NotNull ItemStack unclaimCard(@NotNull Player player) {
-        return MultiverseCards.card(GensPanel.icon(player, "resets", new ItemStack(Material.LAVA_BUCKET)),
+        return MultiverseCards.card(Material.OAK_SIGN,
                 MultiverseCards.ic(player, KEY + "unclaim" + NAME),
                 CardLore.create()
                         .block(MultiverseCards.paragraphOf(player, KEY + "unclaim" + SUMMARY))
@@ -196,10 +195,10 @@ public class PlotMenuView extends MultiverseBaseView {
     }
 
     private static @NotNull ItemStack actionCard(@NotNull Player player, @NotNull ItemStack icon,
-                                                 @NotNull String card, @NotNull List<Component> rows) {
+                                                 @NotNull String card, @NotNull List<CardLore.Row> rows) {
         return MultiverseCards.card(icon, MultiverseCards.ic(player, KEY + card + NAME), CardLore.create()
                 .block(MultiverseCards.paragraphOf(player, KEY + card + SUMMARY))
-                .block(rows)
+                .rows(rows)
                 .block(List.of(MultiverseCards.click(player, false, KEY + card + CLICK)))
                 .build());
     }

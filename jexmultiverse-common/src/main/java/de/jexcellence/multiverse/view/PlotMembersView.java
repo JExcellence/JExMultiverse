@@ -135,7 +135,7 @@ public class PlotMembersView extends MultiverseBaseView {
                         .with("member_name", MultiverseCards.escape(member.name())), player),
                 CardLore.create()
                         .block(MultiverseCards.paragraphOf(player, KEY + "entry." + role))
-                        .block(List.of(MultiverseCards.row(player, "role",
+                        .rows(List.of(MultiverseCards.row(player, "role",
                                 MultiverseCards.word(player, trusted ? "ok" : "bad", role))))
                         .block(List.of(manage
                                 ? MultiverseCards.action(player, KEY + "remove." + role)

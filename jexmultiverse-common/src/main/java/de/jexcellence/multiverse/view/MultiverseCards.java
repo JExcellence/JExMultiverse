@@ -38,7 +38,6 @@ public final class MultiverseCards {
     /** Root of the shared GUI vocabulary. */
     public static final String COMMON = ROOT + "common.";
 
-    private static final int WRAP_WIDTH = 34;
     private static final String PARAM_VALUE = "value";
     private static final String PARAM_NAME = "name";
     private static final String NAME_SUFFIX = ".name";
@@ -75,7 +74,7 @@ public final class MultiverseCards {
     /** Word-wraps a plain sentence into muted lore lines. */
     public static @NotNull List<Component> paragraph(@Nullable Player viewer, @NotNull String plainText) {
         List<Component> lines = new ArrayList<>();
-        for (String line : CardLore.wrap(plainText, WRAP_WIDTH)) {
+        for (String line : CardLore.balanced(plainText, CardLore.TEXT_WIDTH)) {
             lines.add(ic(msg(COMMON + "card.line").with("text", escape(line)), viewer));
         }
         return lines;
@@ -92,9 +91,10 @@ public final class MultiverseCards {
     }
 
     /** A {@code Label | value} row whose label is {@code mv_gui.common.label.<label>}. */
-    public static @NotNull Component row(@Nullable Player viewer, @NotNull String label, @NotNull String valueMini) {
-        return ic(msg(COMMON + "card.row").with("label", text(viewer, COMMON + "label." + label))
-                .with(PARAM_VALUE, valueMini), viewer);
+    public static @NotNull CardLore.Row row(@Nullable Player viewer, @NotNull String label, @NotNull String valueMini) {
+        String name = text(viewer, COMMON + "label." + label);
+        return new CardLore.Row(name, padding -> ic(msg(COMMON + "card.row").with("label", name + padding)
+                .with(PARAM_VALUE, valueMini), viewer));
     }
 
     /** An action hint line ({@code ▸ Click to ...}) from {@code key}. */
@@ -109,9 +109,9 @@ public final class MultiverseCards {
         return ic(msg(COMMON + line).with("glyph", glyph.orElse("")).with("text", text(viewer, key)), viewer);
     }
 
-    /** The reason line of a card the viewer may not use: {@code [X] Owner only}. */
+    /** The reason line of a card the viewer may not use: {@code [X] Only the plot owner can change this}. */
     public static @NotNull Component ownerOnly(@Nullable Player viewer) {
-        return ic(msg(COMMON + "card.locked").with("text", text(viewer, COMMON + "locked.owner-only")), viewer);
+        return ic(msg(COMMON + "card.locked").with("text", text(viewer, COMMON + "locked.only-owner")), viewer);
     }
 
     /** A highlighted plain value. */

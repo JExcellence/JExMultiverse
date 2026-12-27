@@ -303,7 +303,7 @@ mv_gui:
       world-list: 'Zurück zur Weltenliste.'
       world-editor: 'Zurück zum Welt-Editor.'
     locked:
-      owner-only: 'Nur der Besitzer'
+      only-owner: 'Nur der Besitzer kann das ändern'
     close:
       name: '<#F1F5F9>✘ Schließen</#F1F5F9>'
       description: 'Schließt dieses Menü.'
@@ -329,7 +329,7 @@ mv_gui:
       click: 'Mitglieder zeigen'
     home:
       name: '<#F1F5F9>Zum Plot teleportieren</#F1F5F9>'
-      summary: 'In die Mitte dieses Plots.'
+      summary: 'Bringt dich in die Mitte dieses Plots.'
       click: 'Teleportieren'
       unavailable:
         name: '<#F87171>Zum Plot teleportieren</#F87171>'
@@ -339,34 +339,34 @@ mv_gui:
       summary: 'Gibt den Plot zurück. Mitglieder, Regeln und Wandfarbe sind endgültig weg.'
       click: 'Plot aufgeben'
   plot_flags:
-    name: '<#F1F5F9>{flag}</#F1F5F9> <dark_gray>|</dark_gray> {state}'
+    title: '<#F1F5F9>{flag}</#F1F5F9>'
     switch-on: 'Einschalten'
     switch-off: 'Ausschalten'
     flag:
       pvp:
-        allowed: 'Spieler können sich hier verletzen.'
-        blocked: 'Spieler können sich nicht verletzen.'
+        allowed: 'Spieler können hier kämpfen.'
+        blocked: 'Niemand kann hier andere Spieler verletzen.'
       mob-spawning:
-        allowed: 'Im Dunkeln spawnen hier Monster.'
-        blocked: 'Hier spawnen keine Monster.'
+        allowed: 'Monster erscheinen an dunklen Stellen.'
+        blocked: 'Auf diesem Plot erscheinen keine Monster.'
       explosion:
         allowed: 'Creeper und TNT zerstören Blöcke.'
-        blocked: 'Explosionen lassen alle Blöcke heil.'
+        blocked: 'Explosionen beschädigen keine Blöcke.'
       fire-spread:
         allowed: 'Feuer breitet sich aus und verbrennt Blöcke.'
-        blocked: 'Feuer bleibt, wo es ist, und verbrennt nichts.'
+        blocked: 'Feuer breitet sich nicht aus.'
       keep-inventory:
         allowed: 'Wer hier stirbt, behält Items und XP.'
         blocked: 'Wer hier stirbt, verliert seine Items.'
       entry:
-        allowed: 'Jeder darf herein.'
-        blocked: 'Nur der Besitzer und vertraute Spieler dürfen herein.'
+        allowed: 'Jeder kann diesen Plot besuchen.'
+        blocked: 'Nur Besitzer und vertraute Spieler kommen rein.'
       liquid-flow:
-        allowed: 'Wasser und Lava fließen auf dem Plot.'
-        blocked: 'Wasser und Lava bleiben, wo sie platziert wurden.'
+        allowed: 'Wasser und Lava fließen frei.'
+        blocked: 'Wasser und Lava breiten sich nicht aus.'
       ice-form-melt:
-        allowed: 'Eis und Schnee bilden sich und schmelzen.'
-        blocked: 'Eis und Schnee entstehen und schmelzen nicht.'
+        allowed: 'Eis und Schnee entstehen und schmelzen.'
+        blocked: 'Eis und Schnee bleiben, wie sie sind.'
   plot_members:
     title: '<#FB923C>Plot-Mitglieder</#FB923C> <dark_gray>|</dark_gray> <gray>{grid_x}, {grid_z}</gray>'
     filter:
@@ -485,7 +485,7 @@ mv_gui:
       liquid-flow: 'Wasser und Lava'
       ice-form-melt: 'Eis und Schnee'
     plot:
-      owner-only: 'Nur der Plot-Besitzer kann das ändern.'
+      only-owner: 'Nur der Besitzer kann das ändern'
       back: 'Zurück'
       menu:
         title: 'Plot {grid_x}, {grid_z}'

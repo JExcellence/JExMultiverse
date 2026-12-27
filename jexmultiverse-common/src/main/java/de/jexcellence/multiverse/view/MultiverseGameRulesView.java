@@ -9,7 +9,6 @@ import me.devnatan.inventoryframework.context.OpenContext;
 import me.devnatan.inventoryframework.context.RenderContext;
 import me.devnatan.inventoryframework.context.SlotClickContext;
 import me.devnatan.inventoryframework.state.State;
-import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.GameRule;
 import org.bukkit.Material;
@@ -168,7 +167,7 @@ public class MultiverseGameRulesView extends MultiverseBaseView {
                         .with("world_name", MultiverseCards.escape(world.getIdentifier())), player),
                 CardLore.create()
                         .block(MultiverseCards.paragraphOf(player, KEY + "header.description"))
-                        .block(List.of(MultiverseCards.row(player, "managed",
+                        .rows(List.of(MultiverseCards.row(player, "managed",
                                 MultiverseCards.value(player, String.valueOf(world.getGameRules().size())))))
                         .build());
     }
@@ -178,14 +177,14 @@ public class MultiverseGameRulesView extends MultiverseBaseView {
         String name = WorldFactory.gameRuleName(rule);
         String stored = world.getGameRules().get(name);
         Boolean live = liveValue(world, rule);
-        List<Component> rows = List.of(
+        List<CardLore.Row> rows = List.of(
                 MultiverseCards.row(player, "managed", storedValue(player, stored)),
                 MultiverseCards.row(player, "live", liveText(player, live)));
         return MultiverseCards.card(icon(stored, live),
                 MultiverseCards.ic(MultiverseCards.msg(KEY + "entry.name").with("rule", name), player),
                 CardLore.create()
                         .block(MultiverseCards.paragraphOf(player, KEY + "entry.description"))
-                        .block(rows)
+                        .rows(rows)
                         .block(List.of(MultiverseCards.action(player, KEY + "entry.left"),
                                 MultiverseCards.action(player, KEY + "entry.right")))
                         .build());
