@@ -212,12 +212,18 @@ mv_gui:
       section: '<#FDBA74>{name}</#FDBA74>'
       row: '<#94A3B8>{label}</#94A3B8> <dark_gray>|</dark_gray> {value}'
       action: '<#FB923C>▸</#FB923C> <#F1F5F9>{text}</#F1F5F9>'
+      click: '<#FB923C>▸ Klick:</#FB923C> <#F1F5F9>{text}</#F1F5F9>'
+      shift-click: '<#FB923C>▸ Shift-Klick:</#FB923C> <#F1F5F9>{text}</#F1F5F9>'
+      click-glyph: '{glyph} <#F1F5F9>{text}</#F1F5F9>'
       locked: '<#F87171>[X]</#F87171> <#F1F5F9>{text}</#F1F5F9>'
     section:
-      plot: 'Plot'
-      members: 'Mitglieder'
       world: 'Welt'
     label:
+      server-default: 'Server-Standard'
+      position: 'Position'
+      may-build: 'Dürfen bauen'
+      locked-out: 'Ausgesperrt'
+      changed-rules: 'Geänderte Regeln'
       owner: 'Besitzer'
       world: 'Welt'
       grid: 'Raster'
@@ -227,7 +233,6 @@ mv_gui:
       members: 'Mitglieder'
       changed: 'Geänderte Flags'
       status: 'Status'
-      source: 'Quelle'
       role: 'Rolle'
       type: 'Typ'
       environment: 'Umgebung'
@@ -252,12 +257,14 @@ mv_gui:
       muted: '<#94A3B8>{value}</#94A3B8>'
       of-total: '<#F1F5F9>{have}</#F1F5F9> <#94A3B8>/</#94A3B8> <#F1F5F9>{total}</#F1F5F9>'
     word:
+      switched-on: 'An'
+      switched-off: 'Aus'
       enabled: 'Aktiv'
       disabled: 'Inaktiv'
       override: 'Auf diesem Plot gesetzt'
       default: 'Server-Standard'
-      merged: 'Verbunden'
       standalone: 'Einzeln'
+      merged: 'Verbunden'
       trusted: 'Vertraut'
       denied: 'Gesperrt'
       unlimited: '∞'
@@ -316,50 +323,50 @@ mv_gui:
     title: '<#FB923C>Plot</#FB923C> <dark_gray>|</dark_gray> <gray>{grid_x}, {grid_z}</gray>'
     header:
       name: '<#FB923C>Plot von {owner_name}</#FB923C>'
-      description: 'Lege fest, wer hier bauen darf, welche Regeln gelten, und verwalte den Plot.'
     members:
       name: '<#F1F5F9>Mitglieder</#F1F5F9>'
-      description: 'Spieler, denen du vertraust, und Spieler, die du gesperrt hast.'
-      action: 'Klicken zum Öffnen'
+      summary: 'Wer hier bauen darf und wer nicht herein darf.'
+      click: 'Mitglieder zeigen'
     home:
       name: '<#F1F5F9>Zum Plot teleportieren</#F1F5F9>'
-      description: 'Bringt dich in die Mitte dieses Plots.'
-      action: 'Klicken zum Teleportieren'
+      summary: 'In die Mitte dieses Plots.'
+      click: 'Teleportieren'
       unavailable:
         name: '<#F87171>Zum Plot teleportieren</#F87171>'
         description: 'Die Plot-Welt ist gerade nicht geladen, deshalb ist der Teleport nicht verfügbar.'
     unclaim:
       name: '<#F87171>Plot freigeben</#F87171>'
-      description: 'Gibt diesen Plot frei. Mitglieder, Flags und die Wandfarbe werden entfernt. Das lässt sich nicht rückgängig machen.'
-      action: 'Shift-Klick zum Freigeben'
+      summary: 'Gibt den Plot zurück. Mitglieder, Regeln und Wandfarbe sind endgültig weg.'
+      click: 'Plot aufgeben'
   plot_flags:
-    turn-on: 'Klicken zum Aktivieren'
-    turn-off: 'Klicken zum Deaktivieren'
+    name: '<#F1F5F9>{flag}</#F1F5F9> <dark_gray>|</dark_gray> {state}'
+    switch-on: 'Einschalten'
+    switch-off: 'Ausschalten'
     flag:
       pvp:
-        name: '<#F1F5F9>PvP</#F1F5F9>'
-        description: 'Spieler können auf diesem Plot gegeneinander kämpfen.'
+        allowed: 'Spieler können sich hier verletzen.'
+        blocked: 'Spieler können sich nicht verletzen.'
       mob-spawning:
-        name: '<#F1F5F9>Mob-Spawning</#F1F5F9>'
-        description: 'Feindliche Mobs spawnen auf diesem Plot von selbst.'
+        allowed: 'Im Dunkeln spawnen hier Monster.'
+        blocked: 'Hier spawnen keine Monster.'
       explosion:
-        name: '<#F1F5F9>Explosionen</#F1F5F9>'
-        description: 'Creeper und TNT zerstören Blöcke auf diesem Plot.'
+        allowed: 'Creeper und TNT zerstören Blöcke.'
+        blocked: 'Explosionen lassen alle Blöcke heil.'
       fire-spread:
-        name: '<#F1F5F9>Feuerausbreitung</#F1F5F9>'
-        description: 'Feuer breitet sich aus und verbrennt Blöcke auf diesem Plot.'
+        allowed: 'Feuer breitet sich aus und verbrennt Blöcke.'
+        blocked: 'Feuer bleibt, wo es ist, und verbrennt nichts.'
       keep-inventory:
-        name: '<#F1F5F9>Inventar behalten</#F1F5F9>'
-        description: 'Spieler behalten Items und XP, wenn sie hier sterben.'
+        allowed: 'Wer hier stirbt, behält Items und XP.'
+        blocked: 'Wer hier stirbt, verliert seine Items.'
       entry:
-        name: '<#F1F5F9>Öffentlicher Zutritt</#F1F5F9>'
-        description: 'Jeder darf den Plot betreten. Deaktiviert dürfen nur Besitzer und vertraute Mitglieder hinein.'
+        allowed: 'Jeder darf herein.'
+        blocked: 'Nur der Besitzer und vertraute Spieler dürfen herein.'
       liquid-flow:
-        name: '<#F1F5F9>Flüssigkeiten</#F1F5F9>'
-        description: 'Wasser und Lava fließen auf diesem Plot.'
+        allowed: 'Wasser und Lava fließen auf dem Plot.'
+        blocked: 'Wasser und Lava bleiben, wo sie platziert wurden.'
       ice-form-melt:
-        name: '<#F1F5F9>Eis und Schnee</#F1F5F9>'
-        description: 'Eis und Schnee bilden sich und schmelzen je nach Biom und Licht.'
+        allowed: 'Eis und Schnee bilden sich und schmelzen.'
+        blocked: 'Eis und Schnee entstehen und schmelzen nicht.'
   plot_members:
     title: '<#FB923C>Plot-Mitglieder</#FB923C> <dark_gray>|</dark_gray> <gray>{grid_x}, {grid_z}</gray>'
     filter:
@@ -470,12 +477,12 @@ mv_gui:
     row: '{label}: {value}'
     flag:
       pvp: 'PvP'
-      mob-spawning: 'Mob-Spawning'
+      mob-spawning: 'Monster'
       explosion: 'Explosionen'
       fire-spread: 'Feuerausbreitung'
-      keep-inventory: 'Inventar behalten'
-      entry: 'Öffentlicher Zutritt'
-      liquid-flow: 'Flüssigkeiten'
+      keep-inventory: 'Items behalten'
+      entry: 'Besucher'
+      liquid-flow: 'Wasser und Lava'
       ice-form-melt: 'Eis und Schnee'
     plot:
       owner-only: 'Nur der Plot-Besitzer kann das ändern.'

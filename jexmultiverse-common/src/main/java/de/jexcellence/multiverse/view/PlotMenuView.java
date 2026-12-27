@@ -19,6 +19,8 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -42,7 +44,8 @@ public class PlotMenuView extends MultiverseBaseView {
     static final String KEY = MultiverseCards.ROOT + "plot_menu.";
     private static final String GRID_X = "grid_x";
     private static final String GRID_Z = "grid_z";
-    private static final String DESCRIPTION = ".description";
+    private static final String SUMMARY = ".summary";
+    private static final String CLICK = ".click";
     private static final String NAME = ".name";
     private static final int FLAG_ROW = 2;
     private static final int SLOT_MEMBERS = 47;
@@ -127,7 +130,8 @@ public class PlotMenuView extends MultiverseBaseView {
             render.slot(SLOT_HOME, MultiverseCards.notice(player, LockedIcon.item(player), KEY + "home.unavailable"));
             return;
         }
-        render.slot(SLOT_HOME, actionCard(player, Material.ENDER_PEARL, "home", List.of()))
+        render.slot(SLOT_HOME, actionCard(player,
+                        GensPanel.icon(player, "home", new ItemStack(Material.ENDER_PEARL)), "home", List.of()))
                 .onClick(click -> {
                     click.closeForPlayer();
                     actions.teleportHome(click.getPlayer(), plot);
@@ -146,56 +150,58 @@ public class PlotMenuView extends MultiverseBaseView {
         Map<?, MemberRole> members = service.getMembers(plot);
         long trusted = members.values().stream().filter(role -> role == MemberRole.TRUSTED).count();
         long denied = members.values().stream().filter(role -> role == MemberRole.DENIED).count();
-        String merged = plot.getMergedGroupIdString() != null ? "merged" : "standalone";
-        List<Component> location = List.of(
-                MultiverseCards.row(player, "owner", MultiverseCards.tone(player, "accent", plot.getOwnerName())),
+        long changed = Arrays.stream(PlotFlag.values()).filter(flag -> service.hasFlagOverride(plot, flag)).count();
+        String rules = MultiverseCards.msg(MultiverseCards.COMMON + "value.of-total")
+                .with("have", changed).with("total", PlotFlag.values().length).miniMessage(player);
+        List<Component> place = new ArrayList<>(List.of(
                 MultiverseCards.row(player, "world", MultiverseCards.value(player, plot.getWorldName())),
-                MultiverseCards.row(player, "grid", MultiverseCards.value(player, grid(plot))),
-                MultiverseCards.row(player, "merge", MultiverseCards.word(player, "plain", merged)));
-        List<Component> memberRows = List.of(
-                MultiverseCards.row(player, "trusted", MultiverseCards.tone(player, "ok", String.valueOf(trusted))),
-                MultiverseCards.row(player, "denied", MultiverseCards.tone(player, "bad", String.valueOf(denied))));
+                MultiverseCards.row(player, "position", MultiverseCards.value(player, grid(plot)))));
+        if (plot.getMergedGroupIdString() != null) {
+            place.add(MultiverseCards.row(player, "merge", MultiverseCards.word(player, "plain", "merged")));
+        }
         return MultiverseCards.card(MultiverseCards.head(plot.getOwnerUuid()),
                 MultiverseCards.ic(MultiverseCards.msg(KEY + "header.name")
                         .with("owner_name", MultiverseCards.escape(plot.getOwnerName())), player),
                 CardLore.create()
-                        .block(MultiverseCards.paragraphOf(player, KEY + "header" + DESCRIPTION))
-                        .section(MultiverseCards.section(player, "plot"), location)
-                        .section(MultiverseCards.section(player, "members"), memberRows)
+                        .block(place)
+                        .block(List.of(
+                                MultiverseCards.row(player, "may-build", MultiverseCards.value(player, String.valueOf(trusted))),
+                                MultiverseCards.row(player, "locked-out", MultiverseCards.value(player, String.valueOf(denied))),
+                                MultiverseCards.row(player, "changed-rules", rules)))
                         .build());
     }
 
     private static @NotNull ItemStack membersCard(@NotNull Player player, @NotNull Plot plot,
                                                   @NotNull PlotService service) {
         String count = String.valueOf(service.getMembers(plot).size());
-        return actionCard(player, Material.PLAYER_HEAD, "members",
+        return actionCard(player, GensPanel.icon(player, "coop", new ItemStack(Material.NAME_TAG)), "members",
                 List.of(MultiverseCards.row(player, "members", MultiverseCards.value(player, count))));
     }
 
     private static @NotNull ItemStack unclaimCard(@NotNull Player player) {
-        return MultiverseCards.card(Material.TNT, MultiverseCards.ic(player, KEY + "unclaim" + NAME),
+        return MultiverseCards.card(GensPanel.icon(player, "resets", new ItemStack(Material.LAVA_BUCKET)),
+                MultiverseCards.ic(player, KEY + "unclaim" + NAME),
                 CardLore.create()
-                        .block(MultiverseCards.paragraphOf(player, KEY + "unclaim" + DESCRIPTION))
-                        .block(List.of(MultiverseCards.action(player, KEY + "unclaim.action")))
+                        .block(MultiverseCards.paragraphOf(player, KEY + "unclaim" + SUMMARY))
+                        .block(List.of(MultiverseCards.click(player, true, KEY + "unclaim" + CLICK)))
                         .build());
     }
 
     private static @NotNull ItemStack lockedUnclaimCard(@NotNull Player player) {
         return MultiverseCards.card(LockedIcon.item(player), MultiverseCards.ic(player, KEY + "unclaim" + NAME),
                 CardLore.create()
-                        .block(MultiverseCards.paragraphOf(player, KEY + "unclaim" + DESCRIPTION))
+                        .block(MultiverseCards.paragraphOf(player, KEY + "unclaim" + SUMMARY))
                         .block(List.of(MultiverseCards.ownerOnly(player)))
                         .build());
     }
 
-    private static @NotNull ItemStack actionCard(@NotNull Player player, @NotNull Material icon,
+    private static @NotNull ItemStack actionCard(@NotNull Player player, @NotNull ItemStack icon,
                                                  @NotNull String card, @NotNull List<Component> rows) {
-        CardLore lore = CardLore.create().block(MultiverseCards.paragraphOf(player, KEY + card + DESCRIPTION));
-        if (!rows.isEmpty()) {
-            lore.block(rows);
-        }
-        lore.block(List.of(MultiverseCards.action(player, KEY + card + ".action")));
-        return MultiverseCards.card(icon, MultiverseCards.ic(player, KEY + card + NAME), lore.build());
+        return MultiverseCards.card(icon, MultiverseCards.ic(player, KEY + card + NAME), CardLore.create()
+                .block(MultiverseCards.paragraphOf(player, KEY + card + SUMMARY))
+                .block(rows)
+                .block(List.of(MultiverseCards.click(player, false, KEY + card + CLICK)))
+                .build());
     }
 
     /** Returns {@code x, z} of the plot's grid position. */

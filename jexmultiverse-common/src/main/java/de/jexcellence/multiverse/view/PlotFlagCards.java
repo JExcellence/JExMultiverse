@@ -1,6 +1,7 @@
 package de.jexcellence.multiverse.view;
 
 import de.jexcellence.jexplatform.gui.component.CardLore;
+import de.jexcellence.jexplatform.gui.style.GensPanel;
 import de.jexcellence.jexplatform.gui.style.LockedIcon;
 import de.jexcellence.multiverse.database.entity.Plot;
 import de.jexcellence.multiverse.service.PlotFlag;
@@ -26,14 +27,6 @@ final class PlotFlagCards {
     private PlotFlagCards() {
     }
 
-    private static @NotNull List<Component> rows(@NotNull Player player, @NotNull Plot plot,
-                                                 @NotNull PlotService service, @NotNull PlotFlag flag) {
-        String source = service.hasFlagOverride(plot, flag) ? "override" : "default";
-        return List.of(
-                MultiverseCards.row(player, "status", MultiverseCards.state(player, service.getFlag(plot, flag))),
-                MultiverseCards.row(player, "source", MultiverseCards.word(player, "muted", source)));
-    }
-
     /**
      * The card of one flag: what it does, its state, where the value comes from and what a click does.
      *
@@ -45,8 +38,8 @@ final class PlotFlagCards {
      */
     static @NotNull ItemStack card(@NotNull Player player, @NotNull Plot plot, @NotNull PlotService service,
                                    @NotNull PlotFlag flag) {
-        boolean enabled = service.getFlag(plot, flag);
-        return describe(new ItemStack(icon(flag, enabled)), player, plot, service, flag);
+        Icon icon = icon(flag);
+        return describe(GensPanel.icon(player, icon.drawn(), new ItemStack(icon.material())), player, plot, service, flag);
     }
 
     /**
@@ -61,8 +54,10 @@ final class PlotFlagCards {
      */
     static @NotNull ItemStack lever(@NotNull Player player, @NotNull Plot plot, @NotNull PlotService service,
                                     @NotNull PlotFlag flag) {
+        boolean enabled = service.getFlag(plot, flag);
         ItemStack base = PlotActions.canManage(player, plot)
-                ? new ItemStack(service.getFlag(plot, flag) ? Material.LIME_DYE : Material.GRAY_DYE)
+                ? GensPanel.icon(player, enabled ? "switch_on" : "switch_off",
+                        new ItemStack(enabled ? Material.LIME_DYE : Material.GRAY_DYE))
                 : LockedIcon.item(player);
         return describe(base, player, plot, service, flag);
     }
@@ -70,28 +65,44 @@ final class PlotFlagCards {
     private static @NotNull ItemStack describe(@NotNull ItemStack base, @NotNull Player player, @NotNull Plot plot,
                                                @NotNull PlotService service, @NotNull PlotFlag flag) {
         String key = KEY + "flag." + flag.key();
+        boolean enabled = service.getFlag(plot, flag);
         Component action = PlotActions.canManage(player, plot)
-                ? MultiverseCards.action(player, KEY + (service.getFlag(plot, flag) ? "turn-off" : "turn-on"))
+                ? MultiverseCards.click(player, false, KEY + (enabled ? "switch-off" : "switch-on"))
                 : MultiverseCards.ownerOnly(player);
-        return MultiverseCards.card(base, MultiverseCards.ic(player, key + ".name"),
+        return MultiverseCards.card(base,
+                MultiverseCards.ic(MultiverseCards.msg(KEY + "name")
+                        .with("flag", MultiverseCards.flagName(player, flag.key()))
+                        .with("state", state(player, enabled)), player),
                 CardLore.create()
-                        .block(MultiverseCards.paragraphOf(player, key + ".description"))
-                        .block(rows(player, plot, service, flag))
+                        .block(MultiverseCards.paragraphOf(player, key + (enabled ? ".allowed" : ".blocked")))
+                        .block(List.of(MultiverseCards.row(player, "server-default", state(player, flag.defaultValue()))))
                         .block(List.of(action))
                         .build());
     }
 
-    private static @NotNull Material icon(@NotNull PlotFlag flag, boolean enabled) {
+    private static @NotNull String state(@NotNull Player player, boolean enabled) {
+        return MultiverseCards.word(player, enabled ? "ok" : "bad", enabled ? "switched-on" : "switched-off");
+    }
+
+    private static @NotNull Icon icon(@NotNull PlotFlag flag) {
         return switch (flag) {
-            case PVP -> enabled ? Material.DIAMOND_SWORD : Material.WOODEN_SWORD;
-            case MOB_SPAWNING -> enabled ? Material.ZOMBIE_HEAD : Material.BONE;
-            case EXPLOSION -> enabled ? Material.TNT : Material.GUNPOWDER;
-            case FIRE_SPREAD -> enabled ? Material.FIRE_CHARGE : Material.WATER_BUCKET;
-            case KEEP_INVENTORY -> enabled ? Material.TOTEM_OF_UNDYING : Material.SKELETON_SKULL;
-            case ENTRY -> enabled ? Material.OAK_DOOR : Material.IRON_DOOR;
-            case LIQUID_FLOW -> enabled ? Material.WATER_BUCKET : Material.BUCKET;
-            case ICE_FORM_MELT -> enabled ? Material.ICE : Material.PACKED_ICE;
-            default -> Material.PAPER;
+            case PVP -> new Icon("raids", Material.DIAMOND_SWORD);
+            case MOB_SPAWNING -> new Icon("flag_monsters", Material.CREEPER_HEAD);
+            case EXPLOSION -> new Icon("flag_explosions", Material.TNT);
+            case FIRE_SPREAD -> new Icon("flag_fire", Material.FIRE_CHARGE);
+            case KEEP_INVENTORY -> new Icon("keeps", Material.CHEST);
+            case ENTRY -> new Icon("flag_visitors", Material.OAK_DOOR);
+            case LIQUID_FLOW -> new Icon("flag_liquids", Material.WATER_BUCKET);
+            case ICE_FORM_MELT -> new Icon("flag_ice", Material.SNOW_BLOCK);
         };
+    }
+
+    /**
+     * How a flag looks.
+     *
+     * @param drawn    the menu icon of the AuraGens pack
+     * @param material the item everywhere else
+     */
+    private record Icon(@NotNull String drawn, @NotNull Material material) {
     }
 }

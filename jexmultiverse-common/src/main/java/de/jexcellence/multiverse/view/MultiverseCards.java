@@ -2,6 +2,7 @@ package de.jexcellence.multiverse.view;
 
 import de.jexcellence.jexplatform.gui.component.CardLore;
 import de.jexcellence.jexplatform.gui.component.FilterHopperButton;
+import de.jexcellence.jexplatform.gui.style.GensPanel;
 import de.jexcellence.jexplatform.utility.item.HeadBuilder;
 import de.jexcellence.jexplatform.utility.item.ItemBuilder;
 import de.jexcellence.jextranslate.MessageBuilder;
@@ -99,6 +100,13 @@ public final class MultiverseCards {
     /** An action hint line ({@code ▸ Click to ...}) from {@code key}. */
     public static @NotNull Component action(@Nullable Player viewer, @NotNull String key) {
         return ic(msg(COMMON + "card.action").with("text", text(viewer, key)), viewer);
+    }
+
+    /** What a click does ({@code Turn on}), with the mouse picture on AuraGens and the word "Click" elsewhere. */
+    public static @NotNull Component click(@NotNull Player viewer, boolean shift, @NotNull String key) {
+        var glyph = GensPanel.clickGlyph(viewer, shift);
+        String line = glyph.isPresent() ? "card.click-glyph" : shift ? "card.shift-click" : "card.click";
+        return ic(msg(COMMON + line).with("glyph", glyph.orElse("")).with("text", text(viewer, key)), viewer);
     }
 
     /** The reason line of a card the viewer may not use: {@code [X] Owner only}. */
