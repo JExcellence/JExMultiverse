@@ -505,11 +505,16 @@ public class PlotService {
                 if (p.getId() != plot.getId()) mergedIds.add(p.getId());
             }
         }
-        PlatformScheduler.of(plugin).runSync(() ->
-                PlotWallOps.applyWalls(bukkit, plot, plotSize, roadWidth, config, material,
-                        new PlotWallOps.MergeNeighbours(
-                                mergedIds,
-                                coords -> getPlot(plot.getWorldName(), coords[0], coords[1]).orElse(null))));
+        PlotWallOps.loadEdge(bukkit, plot, plotSize, roadWidth)
+                .thenRun(() -> PlatformScheduler.of(plugin).runSync(() ->
+                        PlotWallOps.applyWalls(bukkit, plot, plotSize, roadWidth, config, material,
+                                new PlotWallOps.MergeNeighbours(
+                                        mergedIds,
+                                        coords -> getPlot(plot.getWorldName(), coords[0], coords[1]).orElse(null)))))
+                .exceptionally(failure -> {
+                    logger.error("Walls of plot {} are not repainted", plot.getId(), failure);
+                    return null;
+                });
     }
 
     /**
