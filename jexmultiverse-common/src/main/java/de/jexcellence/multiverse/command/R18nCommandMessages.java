@@ -25,7 +25,9 @@ public final class R18nCommandMessages implements CommandMessages {
                      @NotNull Map<String, String> placeholders) {
         var builder = R18nManager.getInstance().msg(key).prefix();
         for (var entry : placeholders.entrySet()) {
-            builder = builder.with(entry.getKey(), entry.getValue());
+            builder = "choices".equals(entry.getKey())
+                    ? builder.withTrusted(entry.getKey(), entry.getValue())
+                    : builder.with(entry.getKey(), entry.getValue());
         }
         builder.send(sender);
     }
