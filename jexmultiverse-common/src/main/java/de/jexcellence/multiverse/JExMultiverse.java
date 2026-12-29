@@ -14,6 +14,7 @@ import de.jexcellence.jexplatform.schematic.edit.SelectionService;
 import de.jexcellence.jexplatform.utility.workload.WorkloadExecutor;
 import de.jexcellence.multiverse.api.MultiverseProvider;
 import de.jexcellence.multiverse.api.event.MVWorldsReadyEvent;
+import de.jexcellence.multiverse.config.SpawnAliasUpdate;
 import de.jexcellence.multiverse.database.entity.MVWorld;
 import de.jexcellence.multiverse.event.EventDispatch;
 import de.jexcellence.multiverse.command.EnvironmentArgumentType;
@@ -46,6 +47,7 @@ import de.jexcellence.multiverse.view.PlotMembersView;
 import de.jexcellence.multiverse.view.PlotMenuView;
 import me.devnatan.inventoryframework.ViewFrame;
 import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import org.bukkit.Bukkit;
 import org.bukkit.configuration.file.YamlConfiguration;
@@ -268,9 +270,8 @@ public abstract class JExMultiverse {
 
     private void initializeDatabase() {
         // Copy default config files to the data folder if they don't already exist.
-        // Translations and command YAMLs are extracted so server admins can edit
-        // them without unpacking the JAR; commands are still loaded from the JAR
-        // by JExCommand, but the on-disk copies serve as a reference for tweaks.
+        // JExCommand reads the command files from the data folder once they exist there,
+        // so a change to a bundled one needs an update step for existing servers.
         saveDefaultResource("database/hibernate.properties");
         saveDefaultResource("database/log4j.properties");
         saveDefaultResource("config.yml");
@@ -279,6 +280,7 @@ public abstract class JExMultiverse {
         // merged keys on first load.
         saveDefaultResource("commands/multiverse.yml");
         saveDefaultResource("commands/spawn.yml");
+        updateSpawnAliases();
         saveDefaultResource("commands/plot.yml");
 
         jeHibernate = JEHibernate.builder()
@@ -289,6 +291,16 @@ public abstract class JExMultiverse {
                 .build();
 
         logger.info("Database initialized");
+    }
+
+    private void updateSpawnAliases() {
+        try {
+            if (SpawnAliasUpdate.apply(plugin.getDataFolder().toPath().resolve("commands").resolve("spawn.yml"))) {
+                logger.info("Added /hub, /lobby and /l to commands/spawn.yml");
+            }
+        } catch (IOException ex) {
+            logger.warn("Could not add /hub, /lobby and /l to commands/spawn.yml: {}", ex.getMessage());
+        }
     }
 
     /**
