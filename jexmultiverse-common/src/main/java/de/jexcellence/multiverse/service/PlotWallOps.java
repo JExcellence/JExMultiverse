@@ -10,7 +10,9 @@ import org.bukkit.block.data.BlockData;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Block-update geometry for the 4 outer-edge walls of a single plot.
@@ -76,6 +78,42 @@ public final class PlotWallOps {
         if (!neighbourMerged(merge, plot.getGridX() + 1, plot.getGridZ())) {
             stripeZ(world, x0 + plotSize, z0, z0 + plotSize - 1, style);
         }
+    }
+
+    /**
+     * Loads the chunks the wall line of {@code plot} crosses. {@link #applyWalls} on chunks that are not there yet makes
+     * the server wait for each of them, up to twenty for one new plot.
+     *
+     * @return completes on the main thread once every chunk is loaded
+     */
+    static @NotNull CompletableFuture<Void> loadEdge(@NotNull World world, @NotNull Plot plot, int plotSize,
+                                                     int roadWidth) {
+        int interval = plotSize + roadWidth;
+        return CompletableFuture.allOf(
+                edgeChunks(plot.getGridX() * interval, plot.getGridZ() * interval, plotSize).stream()
+                        .map(chunk -> world.getChunkAtAsync(chunk.x(), chunk.z()))
+                        .toArray(CompletableFuture[]::new));
+    }
+
+    /** A chunk by its chunk coordinates. */
+    record ChunkCoord(int x, int z) {
+    }
+
+    static @NotNull Set<ChunkCoord> edgeChunks(int minX, int minZ, int plotSize) {
+        int west = minX - 1 >> 4;
+        int north = minZ - 1 >> 4;
+        int east = minX + plotSize >> 4;
+        int south = minZ + plotSize >> 4;
+        var chunks = new HashSet<ChunkCoord>();
+        for (int x = west; x <= east; x++) {
+            chunks.add(new ChunkCoord(x, north));
+            chunks.add(new ChunkCoord(x, south));
+        }
+        for (int z = north; z <= south; z++) {
+            chunks.add(new ChunkCoord(west, z));
+            chunks.add(new ChunkCoord(east, z));
+        }
+        return chunks;
     }
 
     /**
