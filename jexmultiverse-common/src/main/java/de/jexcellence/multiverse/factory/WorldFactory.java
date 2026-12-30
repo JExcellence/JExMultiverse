@@ -46,13 +46,16 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 /**
  * Factory responsible for creating, loading, caching, unloading, and deleting
@@ -108,6 +111,15 @@ public class WorldFactory {
 
     /** Folders of a world that hold its chunks. */
     private static final Set<String> CHUNK_FOLDERS = Set.of("region", "entities", "poi");
+
+    /** Folders inside a world folder of an older version, and the environment whose chunks they hold. */
+    private static final Map<Path, World.Environment> DIMENSION_FOLDERS = Map.of(
+            Path.of(""), World.Environment.NORMAL,
+            Path.of("DIM-1"), World.Environment.NETHER,
+            Path.of("DIM1"), World.Environment.THE_END,
+            Path.of("dimensions", "minecraft", "overworld"), World.Environment.NORMAL,
+            Path.of("dimensions", "minecraft", "the_nether"), World.Environment.NETHER,
+            Path.of("dimensions", "minecraft", "the_end"), World.Environment.THE_END);
 
     /** Generator entry that older versions wrote to bukkit.yml for every world on Folia. */
     private static final String VOID_ENTRY = "JExMultiverse:void";
@@ -268,15 +280,51 @@ public class WorldFactory {
     }
 
     private static boolean hasChunkData(@NotNull Path worldFolder) {
-        if (!Files.isDirectory(worldFolder)) {
-            return false;
-        }
-        try (var files = Files.walk(worldFolder)) {
-            return files.anyMatch(file -> CHUNK_FOLDERS.contains(file.getParent().getFileName().toString())
-                    && Files.isRegularFile(file));
+        try {
+            return !dimensionFolders(worldFolder).isEmpty();
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    /** The folders with chunks inside a world folder, relative to it; the world folder itself is the empty path. */
+    private static @NotNull Set<Path> dimensionFolders(@NotNull Path worldFolder) throws IOException {
+        var found = new TreeSet<Path>();
+        if (!Files.isDirectory(worldFolder)) {
+            return found;
+        }
+        try (var files = Files.walk(worldFolder)) {
+            for (var file : (Iterable<Path>) files::iterator) {
+                var parent = worldFolder.relativize(file).getParent();
+                if (parent != null && CHUNK_FOLDERS.contains(parent.getFileName().toString())
+                        && !Files.isDirectory(file)) {
+                    found.add(Objects.requireNonNullElse(parent.getParent(), Path.of("")));
+                }
+            }
+        }
+        return found;
+    }
+
+    /**
+     * Refuses a world folder of an older version that holds chunks of another environment. The server
+     * takes over the requested environment only and deletes the rest of the folder with all its chunks.
+     */
+    private static void requireChunksOf(@NotNull World.Environment environment, @NotNull String name)
+            throws IOException {
+        var folder = legacyFolder(name);
+        if (!Files.isRegularFile(folder.resolve(LEVEL_DAT))
+                && !Files.isRegularFile(folder.resolve(LEVEL_DAT + "_old"))) {
+            return;
+        }
+        var found = dimensionFolders(folder);
+        if (found.isEmpty() || (found.size() == 1 && DIMENSION_FOLDERS.get(found.iterator().next()) == environment)) {
+            return;
+        }
+        var described = found.stream()
+                .map(path -> DIMENSION_FOLDERS.containsKey(path) ? DIMENSION_FOLDERS.get(path).name() : path.toString())
+                .collect(Collectors.joining(", "));
+        throw new IllegalStateException("world folder " + folder.toAbsolutePath().normalize()
+                + " holds chunks of " + described + ", but was requested as " + environment + " - nothing was changed");
     }
 
     /**
@@ -317,6 +365,7 @@ public class WorldFactory {
             return CompletableFuture.failedFuture(new IllegalStateException(
                     "no RuntimeWorldLoader on the classpath, the folia-nms module is missing"));
         }
+        requireChunksOf(creator.environment(), creator.name());
         if (isNew) {
             moveSkeletonAside(creator.name());
         }
