@@ -38,7 +38,7 @@ public final class RegionWork {
             try {
                 task.run();
                 done.complete(null);
-            } catch (Exception e) {
+            } catch (Exception | Error e) {
                 done.completeExceptionally(e);
             }
         };
