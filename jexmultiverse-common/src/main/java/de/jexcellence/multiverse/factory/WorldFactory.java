@@ -271,17 +271,36 @@ public class WorldFactory {
      * leftover of an older version does not count. Logs what to do instead.
      */
     public boolean isFolderTaken(@NotNull String name) {
-        var folder = legacyFolder(name);
-        if (!Files.isRegularFile(folder.resolve(LEVEL_DAT)) || (folia && isLeftover(name))) {
-            return false;
+        try {
+            if (!hasLevelData(name) || (folia && isLeftover(name))) {
+                return false;
+            }
+        } catch (RuntimeException e) {
+            logger.error("World '{}' is not created because its folder on disk cannot be checked", name, e);
+            return true;
         }
         logger.warn("World folder '{}' already exists on disk; use '/mv import {}' to adopt it "
                 + "instead of creating a new one.", name, name);
         return true;
     }
 
-    private static @NotNull Path legacyFolder(@NotNull String name) {
-        return Bukkit.getWorldContainer().toPath().resolve(name);
+    /** Whether a folder with a {@code level.dat} lies where the server looks for worlds of older versions. */
+    public boolean hasLevelData(@NotNull String name) {
+        return Files.isRegularFile(legacyFolder(name).resolve(LEVEL_DAT));
+    }
+
+    /**
+     * The folder the server takes a world of an older version from. Folia is asked for it, as its
+     * world container is the parent of the main world, which can lie deeper.
+     */
+    public static @NotNull Path legacyFolder(@NotNull String name) {
+        if (!(ServerDetector.detect() instanceof ServerType.Folia)) {
+            return Bukkit.getWorldContainer().toPath().resolve(name);
+        }
+        return RuntimeWorldLoaderResolver.resolve(null)
+                .orElseThrow(() -> new IllegalStateException(
+                        "no RuntimeWorldLoader on the classpath, the folia-nms module is missing"))
+                .legacyFolder(name);
     }
 
     /** The folders with chunks inside a world folder, relative to it; the world folder itself is the empty path. */
@@ -460,7 +479,7 @@ public class WorldFactory {
         if (generator.isEmpty()) {
             return;
         }
-        if (isNew && VOID_ENTRY.equals(generator) && !Files.isRegularFile(legacyFolder(creator.name()).resolve(LEVEL_DAT))
+        if (isNew && VOID_ENTRY.equals(generator) && !hasLevelData(creator.name())
                 && dimensionFolders(resolveWorldFolder(creator.key().getKey())).isEmpty()) {
             config.set(key, null);
             config.save(file);

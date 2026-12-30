@@ -5,6 +5,7 @@ import org.bukkit.World;
 import org.bukkit.WorldCreator;
 import org.jetbrains.annotations.NotNull;
 
+import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 
@@ -35,6 +36,15 @@ public interface RuntimeWorldLoader {
      *         world could not be opened, and the server does not know the world then
      */
     @NotNull CompletableFuture<World> loadWorld(@NotNull WorldCreator creator, @NotNull Executor background);
+
+    /**
+     * The folder the server takes a world of an older version over from, and deletes afterwards. It is
+     * not always below {@link org.bukkit.Bukkit#getWorldContainer()}.
+     *
+     * @param name the world name
+     * @return the folder, whether it exists or not
+     */
+    @NotNull Path legacyFolder(@NotNull String name);
 
     /**
      * Returns a backendId.

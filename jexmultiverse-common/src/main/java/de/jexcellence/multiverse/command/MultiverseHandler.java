@@ -289,8 +289,7 @@ public final class MultiverseHandler {
             r18n().msg("multiverse.import_already_managed").prefix().with(KEY_WORLD_NAME, name).send(sender);
             return;
         }
-        var folder = new java.io.File(Bukkit.getWorldContainer(), name);
-        if (Bukkit.getWorld(name) == null && !new java.io.File(folder, "level.dat").isFile()) {
+        if (Bukkit.getWorld(name) == null && !worldFactory.hasLevelData(name)) {
             r18n().msg("multiverse.import_folder_not_found").prefix().with(KEY_WORLD_NAME, name).send(sender);
             return;
         }
