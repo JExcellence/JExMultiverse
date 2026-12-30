@@ -2,8 +2,6 @@ package de.jexcellence.multiverse.service;
 
 import de.jexcellence.jexplatform.logging.JExLogger;
 import de.jexcellence.jexplatform.scheduler.PlatformScheduler;
-import de.jexcellence.jexplatform.server.ServerDetector;
-import de.jexcellence.jexplatform.server.ServerType;
 import de.jexcellence.multiverse.api.MVWorldSnapshot;
 import de.jexcellence.multiverse.api.MVWorldType;
 import de.jexcellence.multiverse.api.MultiverseProvider;
@@ -25,12 +23,8 @@ import de.jexcellence.multiverse.api.event.MVWorldUpdatedEvent;
 import de.jexcellence.multiverse.database.entity.MVWorld;
 import de.jexcellence.multiverse.database.repository.MVWorldRepository;
 import de.jexcellence.multiverse.event.EventDispatch;
-import de.jexcellence.multiverse.factory.BukkitYmlWriter;
 import de.jexcellence.multiverse.factory.WorldFactory;
-import de.jexcellence.multiverse.generator.GeneratorRegistry;
-import de.jexcellence.multiverse.nbt.LevelDatBuilder;
-import de.jexcellence.multiverse.spi.RuntimeWorldLoader;
-import de.jexcellence.multiverse.spi.RuntimeWorldLoaderResolver;
+import de.jexcellence.multiverse.util.RegionWork;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.World;
@@ -39,9 +33,6 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.io.File;
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -76,14 +67,6 @@ public class MultiverseService implements MultiverseProvider {
 
     /** Late-bound: PlotService is wired after both services are constructed. */
     private @Nullable PlotService plotService;
-
-    /**
-     * Set once the runtime loader has logged a failure for the current
-     * session. Subsequent per-world failures are demoted to {@code debug}
-     * to keep the log clean - the operator already knows runtime load
-     * doesn't work on this server build.
-     */
-    private volatile boolean runtimeLoadFailureLogged;
 
     /**
      * Completes once the persisted worlds have been loaded at boot. The provider is
@@ -143,24 +126,6 @@ public class MultiverseService implements MultiverseProvider {
      */
     public boolean isWorldTypeAvailable(@NotNull MVWorldType type) {
         return edition.availableTypes().contains(type);
-    }
-
-    /**
-     * Checks whether a world type can actually be created on the running platform,
-     * independently of the edition.
-     *
-     * <p>Folia patches {@code CraftServer#createWorld} to throw, so worlds are built
-     * through the NMS runtime loader instead. That loader has no generator plumbing
-     * and always declares the void generator, which means a {@link MVWorldType#PLOT}
-     * world created there would generate as void. Such requests are refused rather
-     * than silently degraded.
-     *
-     * @param type the world generation type
-     * @return {@code true} if the type can be created on this platform
-     */
-    public boolean isTypeSupportedOnPlatform(@NotNull MVWorldType type) {
-        return type != MVWorldType.PLOT
-                || !(ServerDetector.detect() instanceof ServerType.Folia);
     }
 
     // ── World CRUD ──────────────────────────────────────────────────────────────
@@ -280,65 +245,46 @@ public class MultiverseService implements MultiverseProvider {
      */
     private @NotNull CompletableFuture<Optional<MVWorld>> startCreation(
             @NotNull final CreationSpec spec) {
-        // On Folia, Bukkit.createWorld throws UOE - route through the NMS-based
-        // ensureViaNms path (same code path used by ensureWorld).
-        if (ServerDetector.detect() instanceof ServerType.Folia) {
-            return createViaFolia(spec);
-        }
-
         var future = new CompletableFuture<Optional<MVWorld>>();
         // PlatformScheduler.runSync hits GlobalRegionScheduler on Folia
         // (where Bukkit.createWorld requires the global region) and the
         // main thread on Paper. Bukkit.getScheduler() throws UOE on
         // Folia outright.
-        scheduler.runSync(() -> createPaperWorld(spec, future));
-        return future;
-    }
-
-    /**
-     * Folia world creation via the NMS factory. PLOT overrides aren't yet
-     * plumbed through the NMS factory; they're dropped here with a warning and
-     * the world is created with the type's default generator.
-     */
-    private @NotNull CompletableFuture<Optional<MVWorld>> createViaFolia(@NotNull CreationSpec spec) {
-        // PLOT is rejected inside ensureViaNms - see the guard there. Schematics are
-        // silently unsupported on this path, so warn rather than pretend they applied.
-        if (spec.effectiveSchematic() != null) {
-            logger.warn("[worlds] schematic '{}' is not supported on the Folia creation path - creating '{}' without it",
-                    spec.effectiveSchematic(), spec.name());
-        }
-        return ensureViaNms(spec.name(), spec.environment(), spec.type()).thenCompose(snapOpt -> {
-            if (snapOpt.isEmpty()) {
-                return CompletableFuture.completedFuture(Optional.empty());
-            }
-            // Re-hydrate from cache (ensureViaNms persists via adoptLoadedWorld)
-            return CompletableFuture.completedFuture(worldFactory.getCachedWorld(spec.name()));
+        scheduler.runSync(() -> openAndPersist(spec, future));
+        return future.exceptionally(ex -> {
+            logger.error("Failed to create world '{}'", spec.name(), ex);
+            return Optional.empty();
         });
     }
 
     /**
-     * Paper world creation: builds the Bukkit world on the scheduler thread,
-     * pastes the optional spawn schematic, then adopts or persists the row.
-     * Must run on the main/global-region thread.
+     * Builds the Bukkit world, pastes the optional spawn schematic, then adopts or persists the row.
+     * Must run on the main / global region thread.
      */
-    private void createPaperWorld(@NotNull CreationSpec spec,
-                                  @NotNull CompletableFuture<Optional<MVWorld>> future) {
-        var bukkitWorld = worldFactory.createBukkitWorld(spec.name(), spec.environment(), spec.type(),
-                spec.effectivePlotSize(), spec.effectiveRoadWidth(), spec.effectiveSchematic());
-        if (bukkitWorld == null) {
-            future.complete(Optional.empty());
-            return;
-        }
+    private void openAndPersist(@NotNull CreationSpec spec,
+                                @NotNull CompletableFuture<Optional<MVWorld>> future) {
+        worldFactory.createBukkitWorld(spec.name(), spec.environment(), spec.type(),
+                spec.effectivePlotSize(), spec.effectiveRoadWidth(), spec.effectiveSchematic()).thenAccept(opened -> {
+                    if (opened.isEmpty()) {
+                        future.complete(Optional.empty());
+                        return;
+                    }
+                    var spawn = worldFactory.getDefaultSpawnForType(opened.get(), spec.type());
+                    pasteSchematicAtSpawn(opened.get(), spawn, spec.pasteSchematic())
+                            .thenRun(() -> persistCreated(spec, spawn, future));
+                }).exceptionally(ex -> {
+                    future.completeExceptionally(ex);
+                    return null;
+                });
+    }
 
-        var spawn = worldFactory.getDefaultSpawnForType(bukkitWorld, spec.type());
-        final String pasteSchematic = spec.pasteSchematic();
-        if (pasteSchematic != null && !pasteSchematic.isBlank()) {
-            pasteSchematicAtSpawn(bukkitWorld, spawn, pasteSchematic);
-        }
-        // The row may already exist (e.g. the server's main world persisted on a
-        // prior run, not yet in the in-memory cache). Adopt it instead of
-        // inserting a duplicate, which would violate the world_name unique
-        // constraint.
+    /**
+     * Stores a freshly opened world. The row may already exist (e.g. the server's main world persisted
+     * on a prior run, not yet in the in-memory cache). Adopt it instead of inserting a duplicate, which
+     * would violate the world_name unique constraint.
+     */
+    private void persistCreated(@NotNull CreationSpec spec, @NotNull Location spawn,
+                                @NotNull CompletableFuture<Optional<MVWorld>> future) {
         repository.findByIdentifierAsync(spec.name())
                 .thenAccept(existing -> adoptOrPersistWorld(spec, spawn, existing, future))
                 .exceptionally(ex -> {
@@ -388,29 +334,42 @@ public class MultiverseService implements MultiverseProvider {
 
     /**
      * Pastes a one-shot schematic at the spawn of a freshly created non-PLOT
-     * world (hub/spawn builds). Must run on the main thread - it is called from
-     * inside the world-creation scheduler task. A missing schematic is logged
+     * world (hub/spawn builds). A missing schematic or a failed paste is logged
      * and skipped; the world is still created, just empty.
      *
      * <p>Note: {@code .schem}/{@code .schematic} files require WorldEdit or FAWE
      * to load. Without them only Bukkit-native {@code .nbt} structures resolve.
+     *
+     * @return a future that completes after the paste, never exceptionally; on Paper it is complete
+     *         when this returns
      */
-    private void pasteSchematicAtSpawn(@NotNull World world,
-                                       @NotNull Location spawn,
-                                       @NotNull String schematicName) {
+    private @NotNull CompletableFuture<Void> pasteSchematicAtSpawn(@NotNull World world,
+                                                                   @NotNull Location spawn,
+                                                                   @Nullable String schematicName) {
+        if (schematicName == null || schematicName.isBlank()) {
+            return CompletableFuture.completedFuture(null);
+        }
         var schematics = worldFactory.schematics();
         var loaded = schematics.load(schematicName);
         if (loaded.isEmpty()) {
             logger.warn("[worlds] schematic '{}' not found in {} - created '{}' without a build (.schem needs WorldEdit/FAWE; only .nbt loads otherwise)",
                     schematicName, schematics.directory().getAbsolutePath(), world.getName());
-            return;
+            return CompletableFuture.completedFuture(null);
         }
         int x = spawn.getBlockX();
         int y = spawn.getBlockY();
         int z = spawn.getBlockZ();
-        loaded.get().place(world, x, y, z);
-        logger.info("[worlds] pasted schematic '{}' at {}/{}/{} in '{}'",
-                schematicName, x, y, z, world.getName());
+        var size = loaded.get().size();
+        return RegionWork.onArea(world, x, z, x + Math.max(1, size.getBlockX()) - 1,
+                z + Math.max(1, size.getBlockZ()) - 1, () -> {
+                    loaded.get().place(world, x, y, z);
+                    logger.info("[worlds] pasted schematic '{}' at {}/{}/{} in '{}'",
+                            schematicName, x, y, z, world.getName());
+                }).exceptionally(ex -> {
+                    logger.error("[worlds] pasting schematic '{}' failed - created '{}' without it",
+                            schematicName, world.getName(), ex);
+                    return null;
+                });
     }
 
     /**
@@ -426,6 +385,9 @@ public class MultiverseService implements MultiverseProvider {
     }
 
     private @NotNull CompletableFuture<Boolean> deleteWorldNow(@NotNull String identifier) {
+        if (worldFactory.refusesUnload(identifier)) {
+            return CompletableFuture.completedFuture(false);
+        }
         // ORDER MATTERS: DB row is removed BEFORE the Bukkit world is unloaded.
         //   1. Cascade-delete the plot rows in this world (otherwise they're
         //      orphaned + the protection listener gets confused on restart).
@@ -555,6 +517,9 @@ public class MultiverseService implements MultiverseProvider {
             logger.warn("Cannot reset '{}': not a managed world", identifier);
             return CompletableFuture.completedFuture(false);
         }
+        if (worldFactory.refusesUnload(identifier)) {
+            return CompletableFuture.completedFuture(false);
+        }
         final var mvWorld = cached.get();
 
         return EventDispatch.fireCancellable(
@@ -625,17 +590,17 @@ public class MultiverseService implements MultiverseProvider {
                                                            boolean newSeed,
                                                            int plotsPurged) {
         var done = new CompletableFuture<Boolean>();
-        scheduler.runSync(() -> {
-            var world = worldFactory.createBukkitWorld(
-                    mvWorld.getIdentifier(), mvWorld.getEnvironment(), mvWorld.getType(),
-                    mvWorld.getPlotSizeOverride(), mvWorld.getRoadWidthOverride(),
-                    mvWorld.getSchematicName());
-            if (world == null) {
+        scheduler.runSync(() -> worldFactory.createBukkitWorld(
+                mvWorld.getIdentifier(), mvWorld.getEnvironment(), mvWorld.getType(),
+                mvWorld.getPlotSizeOverride(), mvWorld.getRoadWidthOverride(),
+                mvWorld.getSchematicName()).thenAccept(opened -> {
+            if (opened.isEmpty()) {
                 logger.error("Reset of '{}' wiped the world but failed to recreate it",
                         mvWorld.getIdentifier());
                 done.complete(false);
                 return;
             }
+            var world = opened.get();
             worldFactory.cacheWorld(mvWorld);
             // The row survived the reset, so its gamerules, time, weather and
             // difficulty have to be reapplied to the freshly generated world.
@@ -648,7 +613,10 @@ public class MultiverseService implements MultiverseProvider {
             Bukkit.getPluginManager().callEvent(
                     new MVWorldResetCompletedEvent(mvWorld.toSnapshot(), newSeed, plotsPurged));
             done.complete(true);
-        });
+        }).exceptionally(ex -> {
+            done.completeExceptionally(ex);
+            return null;
+        }));
         return done;
     }
 
@@ -677,6 +645,9 @@ public class MultiverseService implements MultiverseProvider {
                 .thenCompose(row -> {
                     if (row.isEmpty()) {
                         logger.warn("Cannot clone '{}': not a managed world", source);
+                        return CompletableFuture.completedFuture(Optional.<MVWorldSnapshot>empty());
+                    }
+                    if (worldFactory.refusesUnload(source)) {
                         return CompletableFuture.completedFuture(Optional.<MVWorldSnapshot>empty());
                     }
                     return validateCloneTarget(row.get(), source, target);
@@ -810,16 +781,13 @@ public class MultiverseService implements MultiverseProvider {
             return CompletableFuture.completedFuture(null);
         }
         var done = new CompletableFuture<Void>();
-        scheduler.runSync(() -> {
-            try {
-                if (worldFactory.loadWorld(sourceWorld) == null) {
-                    logger.warn("Clone source '{}' was unloaded for the copy and would not load again",
-                            sourceWorld.getIdentifier());
-                }
-            } finally {
-                done.complete(null);
+        scheduler.runSync(() -> worldFactory.loadWorld(sourceWorld).whenComplete((opened, failure) -> {
+            if (failure != null || opened.isEmpty()) {
+                logger.warn("Clone source '{}' was unloaded for the copy and would not load again",
+                        sourceWorld.getIdentifier());
             }
-        });
+            done.complete(null);
+        }));
         return done;
     }
 
@@ -851,7 +819,9 @@ public class MultiverseService implements MultiverseProvider {
 
         return repository.saveWorld(clone).thenCompose(persisted -> {
             var loaded = new CompletableFuture<Boolean>();
-            scheduler.runSync(() -> loaded.complete(loadClone(sourceWorld, persisted, expectedFolder)));
+            scheduler.runSync(() -> worldFactory.loadWorld(persisted)
+                    .thenApply(opened -> announceClone(sourceWorld, persisted, opened, expectedFolder))
+                    .whenComplete((ok, failure) -> loaded.complete(failure == null && ok)));
             return loaded.thenCompose(ok -> {
                 if (Boolean.TRUE.equals(ok)) {
                     return CompletableFuture.completedFuture(Optional.of(persisted.toSnapshot()));
@@ -862,19 +832,19 @@ public class MultiverseService implements MultiverseProvider {
     }
 
     /**
-     * Loads the persisted clone from its copied folder and checks that the server really
-     * opened that folder. Runs on the main / global region thread.
+     * Checks that the server opened the clone, and from the copied folder, then announces it. Runs on
+     * the main / global region thread.
      *
      * @return {@code true} if the clone is loaded
      */
-    private boolean loadClone(@NotNull MVWorld sourceWorld, @NotNull MVWorld persisted, @NotNull Path expectedFolder) {
+    private boolean announceClone(@NotNull MVWorld sourceWorld, @NotNull MVWorld persisted,
+                                  @NotNull Optional<World> opened, @NotNull Path expectedFolder) {
         var target = persisted.getIdentifier();
-        var world = worldFactory.loadWorld(persisted);
-        if (world == null) {
+        if (opened.isEmpty()) {
             logger.error("Cloned files for '{}' but the world would not load - removing the copy", target);
             return false;
         }
-        var actualFolder = world.getWorldPath().toAbsolutePath().normalize();
+        var actualFolder = opened.get().getWorldPath().toAbsolutePath().normalize();
         if (!actualFolder.equals(expectedFolder)) {
             logger.error("Clone '{}' was loaded from {} but the files were copied to {}; the copy is unused",
                     target, actualFolder, expectedFolder);
@@ -1400,9 +1370,8 @@ public class MultiverseService implements MultiverseProvider {
         }
 
         // Edition + limit checks BEFORE any disk/Bukkit work. These previously
-        // only fired inside createWorld(...) which meant the Folia companion
-        // path and ensureViaBukkitYml bypassed them entirely. We re-evaluate
-        // here so every code path enforces the same rules.
+        // only fired inside createWorld(...). We re-evaluate here so every
+        // code path enforces the same rules.
         // Existing-but-not-cached worlds (Bukkit.getWorld != null) are still
         // adopted further down - they were created via some other path and
         // adopting them is not a "new" creation.
@@ -1416,136 +1385,17 @@ public class MultiverseService implements MultiverseProvider {
             return CompletableFuture.completedFuture(Optional.empty());
         }
 
-        // Detect platform for routing decisions
-        var serverType = ServerDetector.detect();
-        boolean isFolia = serverType instanceof ServerType.Folia;
-
         // If the world is already loaded in Bukkit but has no MVWorld row yet
-        // (e.g. it was declared in bukkit.yml on a previous run via the
-        // pending-restart path but the DB row was never written), adopt it now
-        // so the row is persisted and the cache is populated. This covers both
-        // Folia and Paper restarts where the world loaded from bukkit.yml but
-        // ensureViaBukkitYml never reached adoptLoadedWorld.
+        // (e.g. the server or another plugin opened it), adopt it now so the
+        // row is persisted and the cache is populated.
         var liveWorld = Bukkit.getWorld(name);
         if (liveWorld != null) {
             logger.info("[worlds] '{}' is loaded in Bukkit but not in cache -- adopting into JExMultiverse", name);
             return adoptLoadedWorld(liveWorld, type);
         }
 
-        // Platform-based routing:
-        // - On Folia: NMS-based runtime world creation via RuntimeWorldLoader SPI
-        //   (Bukkit.createWorld is patched to throw UOE; the loader bypasses
-        //   that by going directly through MinecraftServer.addLevel).
-        // - On Paper/Spigot: standard Bukkit.createWorld path.
-        if (isFolia) {
-            return ensureViaNms(name, environment, type);
-        }
-        // Paper/Spigot: NORMAL worlds use primary world creation.
         return createWorld(name, environment, type).thenApply(opt ->
                 opt.map(MVWorld::toSnapshot));
-    }
-
-    /**
-     * Folia path: invokes the {@link RuntimeWorldLoader} SPI which reconstructs
-     * a {@code ServerLevel} via NMS reflection and registers it with the
-     * underlying {@code MinecraftServer}. The level.dat skeleton is written
-     * first so the storage layer has a valid world directory to read from.
-     *
-     * <p>On loader failure, returns {@link Optional#empty()} with a clear
-     * error log. There is intentionally no bukkit.yml/restart fallback -
-     * if Folia runtime world creation doesn't work, the operator needs to
-     * see the failure, not silently end up in a half-broken pending-restart
-     * state.
-     */
-    private @NotNull CompletableFuture<Optional<MVWorldSnapshot>> ensureViaNms(
-            @NotNull String name,
-            World.@NotNull Environment environment,
-            @NotNull MVWorldType type) {
-        // PLOT is refused rather than silently degraded: this path always declares
-        // the void generator in bukkit.yml (there is no generator plumbing in the
-        // NMS loader), so a PLOT world created here would generate as void with no
-        // roads and no plots. Failing loudly beats handing back a broken world.
-        if (type == MVWorldType.PLOT) {
-            logger.error("[worlds] PLOT worlds cannot be created on Folia - the NMS runtime loader " +
-                    "has no generator plumbing and would produce a void world. Refusing to create '{}'.", name);
-            return CompletableFuture.completedFuture(Optional.empty());
-        }
-
-        final Optional<RuntimeWorldLoader> backend = RuntimeWorldLoaderResolver.resolve(logger);
-        if (backend.isEmpty()) {
-            logger.error("[worlds] no RuntimeWorldLoader available - cannot create '{}' on Folia. " +
-                    "The folia-nms module must be on the classpath.", name);
-            return CompletableFuture.completedFuture(Optional.empty());
-        }
-
-        // Step 1: write the on-disk skeleton so the NMS storage source can
-        // open the directory. Idempotent - re-runs are safe.
-        try {
-            final File worldContainer = Bukkit.getWorldContainer();
-            final File worldDir = new File(worldContainer, name);
-            if (!worldDir.exists() || !new File(worldDir, "level.dat").exists()) {
-                LevelDatBuilder.writeSkeleton(name, environment);
-            } else {
-                deleteStaleUidDat(worldDir);
-            }
-        } catch (final IOException ex) {
-            logger.error("[worlds] failed to write skeleton for '{}': {}", name, ex.getMessage());
-            return CompletableFuture.completedFuture(Optional.empty());
-        }
-
-        // Step 2: declare the generator in bukkit.yml so the override applies
-        // when the loaded world's chunks are generated. This is config-only -
-        // doesn't trigger any restart-required path.
-        try {
-            BukkitYmlWriter.declare(name, GeneratorRegistry.voidGeneratorRef(), logger);
-        } catch (final IOException ex) {
-            logger.warn("[worlds] bukkit.yml write failed for '{}' (non-fatal): {}", name, ex.getMessage());
-        }
-
-        // Step 3: hand off to the loader. Note: loadWorld() is responsible for
-        // doing its OWN thread-hop to the global region; we must NOT block
-        // here on the caller thread.
-        final RuntimeWorldLoader loader = backend.get();
-        final CompletableFuture<World> loadFuture;
-        try {
-            loadFuture = loader.loadWorld(name, environment);
-        } catch (final IOException ex) {
-            logger.error("[worlds] loader rejected '{}': {}", name, ex.getMessage());
-            return CompletableFuture.completedFuture(Optional.empty());
-        }
-        return loadFuture
-                .thenCompose(world -> {
-                    logger.info("[worlds] '{}' created at runtime via {} backend",
-                            name, loader.backendId());
-                    return adoptLoadedWorld(world, type);
-                })
-                .exceptionally(ex -> {
-                    if (!runtimeLoadFailureLogged) {
-                        runtimeLoadFailureLogged = true;
-                        logger.error("[worlds] runtime load failed via {} backend: {} - world '{}' not created",
-                                loader.backendId(), rootMessage(ex), name);
-                    } else {
-                        logger.debug("[worlds] runtime load failed for '{}': {}", name, rootMessage(ex));
-                    }
-                    return Optional.empty();
-                });
-    }
-
-    /**
-     * Removes a stale {@code uid.dat} from an existing world directory so the
-     * NMS layer doesn't trip on a UUID collision with a previously-attempted
-     * load. Non-fatal: the server may log a UUID warning but still loads.
-     */
-    private void deleteStaleUidDat(@NotNull File worldDir) {
-        final File uidDat = new File(worldDir, "uid.dat");
-        if (!uidDat.exists()) {
-            return;
-        }
-        try {
-            Files.delete(uidDat.toPath());
-        } catch (final IOException ignored) {
-            // Non-fatal: server may log a UUID collision warning but will still load
-        }
     }
 
     private @NotNull CompletableFuture<Optional<MVWorldSnapshot>> adoptLoadedWorld(
@@ -1577,8 +1427,6 @@ public class MultiverseService implements MultiverseProvider {
             repository.saveWorld(mvWorld).thenAccept(saved -> {
                 worldFactory.cacheWorld(saved);
                 logger.info("[worlds] adopted runtime-loaded world '{}' into JExMultiverse", worldName);
-                // Convergence point: the Folia NMS path and startup adoption both land
-                // here, so this single fire covers every non-Paper creation route.
                 EventDispatch.fire(new MVWorldCreatedEvent(saved.toSnapshot()), scheduler);
                 future.complete(Optional.of(saved.toSnapshot()));
             }).exceptionally(ex -> {

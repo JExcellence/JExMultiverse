@@ -2,7 +2,6 @@ package de.jexcellence.multiverse.generator;
 
 import de.jexcellence.multiverse.generator.void_world.VoidChunkGenerator;
 import org.bukkit.generator.ChunkGenerator;
-import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Locale;
@@ -48,12 +47,5 @@ public final class GeneratorRegistry {
             // runtime MultiverseService.createWorld path.
             default -> null;
         };
-    }
-
-    /** Build the bukkit.yml generator string for a given void-world. Used
-     *  by BukkitYmlWriter so the generator id stays in sync with what
-     *  {@link #resolve(String)} understands. */
-    public static @NotNull String voidGeneratorRef() {
-        return "JExMultiverse:void";
     }
 }
