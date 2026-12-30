@@ -57,6 +57,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -113,6 +114,9 @@ public class WorldFactory {
 
     /** Folders of a world that hold its chunks. */
     private static final Set<String> CHUNK_FOLDERS = Set.of("region", "entities", "poi");
+
+    /** Files with chunks; data packs have folders of the same names with other files. */
+    private static final Pattern CHUNK_FILE = Pattern.compile("(?i).+\\.mc[ac]");
 
     /** All that older versions left in the folder of a world they failed to create on Folia. */
     private static final Set<String> LEFTOVER_FILES = Set.of(LEVEL_DAT, "session.lock", "uid.dat");
@@ -303,7 +307,10 @@ public class WorldFactory {
                 .legacyFolder(name);
     }
 
-    /** The folders with chunks inside a world folder, relative to it; the world folder itself is the empty path. */
+    /**
+     * The folders with chunks inside a world folder, relative to it; the world folder itself is the empty
+     * path. A chunk folder in another case, which the server does not take over, is listed itself.
+     */
     private static @NotNull Set<Path> dimensionFolders(@NotNull Path worldFolder) throws IOException {
         var found = new TreeSet<Path>();
         if (!Files.isDirectory(worldFolder)) {
@@ -312,9 +319,13 @@ public class WorldFactory {
         try (var files = Files.walk(worldFolder, FileVisitOption.FOLLOW_LINKS)) {
             for (var file : (Iterable<Path>) files::iterator) {
                 var parent = worldFolder.relativize(file).getParent();
-                if (parent != null && CHUNK_FOLDERS.contains(parent.getFileName().toString())
-                        && !Files.isDirectory(file)) {
-                    found.add(Objects.requireNonNullElse(parent.getParent(), Path.of("")));
+                if (parent == null || !CHUNK_FILE.matcher(file.getFileName().toString()).matches()) {
+                    continue;
+                }
+                var chunkFolder = parent.getFileName().toString();
+                if (CHUNK_FOLDERS.contains(chunkFolder.toLowerCase(Locale.ROOT)) && !Files.isDirectory(file)) {
+                    found.add(CHUNK_FOLDERS.contains(chunkFolder)
+                            ? Objects.requireNonNullElse(parent.getParent(), Path.of("")) : parent);
                 }
             }
         }
