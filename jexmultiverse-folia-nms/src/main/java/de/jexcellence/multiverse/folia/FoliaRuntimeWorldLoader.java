@@ -32,7 +32,7 @@ public final class FoliaRuntimeWorldLoader implements RuntimeWorldLoader {
                     .handle((done, failure) -> {
                         if (failure != null) {
                             LOGGER.log(Level.WARNING, failure, () -> "No spawn found for world '" + creator.name()
-                                    + "', it keeps " + registered.world().getSpawnLocation());
+                                    + "', it is searched again when the world next opens");
                         }
                         return registered.world();
                     });

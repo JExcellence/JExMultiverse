@@ -1,5 +1,6 @@
 package de.jexcellence.multiverse.spi;
 
+import io.papermc.paper.math.Position;
 import org.bukkit.World;
 import org.bukkit.WorldCreator;
 import org.jetbrains.annotations.NotNull;
@@ -17,6 +18,12 @@ import java.util.concurrent.Executor;
  * @since 3.5.0
  */
 public interface RuntimeWorldLoader {
+
+    /**
+     * Spawn of a new world until the search for a safe one is done, and after a failed search. The
+     * search itself often ends at 0, 64, 0 or 8, 64, 8, so this has to be another place.
+     */
+    Position PROVISIONAL_SPAWN = Position.block(15, 64, 15);
 
     /**
      * Creates the world, or opens it when its files exist, the way Paper's

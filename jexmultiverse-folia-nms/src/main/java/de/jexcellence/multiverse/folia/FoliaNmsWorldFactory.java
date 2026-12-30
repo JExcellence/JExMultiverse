@@ -4,7 +4,7 @@ import com.google.gson.JsonObject;
 import de.jexcellence.multiverse.folia.ServerReflection.Call;
 import de.jexcellence.multiverse.folia.ServerReflection.Create;
 import de.jexcellence.multiverse.folia.ServerReflection.Read;
-import io.papermc.paper.math.Position;
+import de.jexcellence.multiverse.spi.RuntimeWorldLoader;
 import org.bukkit.Bukkit;
 import org.bukkit.NamespacedKey;
 import org.bukkit.World;
@@ -37,12 +37,10 @@ import static de.jexcellence.multiverse.folia.ServerReflection.type;
  *
  * <p>One step differs: the search for a new world's spawn loads chunks and would block the global
  * region. The world registers with a provisional spawn instead and {@link #findSpawn} runs the
- * server's own search afterwards, off the tick threads.
+ * server's own search afterwards, off the tick threads. Until that is done the world counts as not
+ * initialized, so a stop in between or a failed search leaves it to be searched when it next opens.
  */
 final class FoliaNmsWorldFactory {
-
-    /** Holds until the spawn search is done, and stays if that search fails. */
-    private static final Position PROVISIONAL_SPAWN = Position.block(8, 64, 8);
 
     private final Class<?> tServer = type("net.minecraft.server.MinecraftServer");
     private final Class<?> tCraftServer = type("org.bukkit.craftbukkit.CraftServer");
@@ -153,6 +151,10 @@ final class FoliaNmsWorldFactory {
     private final Read levelGenSettings = read(tLevel, "worldGenSettings");
     private final Read loadListener = read(tLevel, "levelLoadListener");
     private final Call isInitialized = call(tLevelData, "isInitialized");
+    private final Call setInitialized = call(tLevelData, "setInitialized", boolean.class);
+    private final Call getRespawnData = call(tLevelData, "getRespawnData");
+    private final Call setSpawn = call(tLevelData, "setSpawn",
+            type("net.minecraft.world.level.storage.LevelData$RespawnData"));
 
     private final Object craftServer = Bukkit.getServer();
     private final Object server = getServer.on(craftServer);
@@ -187,6 +189,9 @@ final class FoliaNmsWorldFactory {
             final boolean needsSpawn = creator.forcedSpawnPosition() == null
                     && !(boolean) isInitialized.on(levelData.of(level));
             initWorld.on(server, level, needsSpawn ? withProvisionalSpawn(creator) : creator);
+            if (needsSpawn) {
+                setInitialized.on(levelData.of(level), false);
+            }
             setSpawnSettings.on(level, true);
             prepareLevel.on(server, level);
             return new Registered(level, (World) getWorld.on(level), needsSpawn);
@@ -198,12 +203,20 @@ final class FoliaNmsWorldFactory {
 
     /**
      * Runs the server's spawn search for a new world. Loads chunks and waits for them, so it must run
-     * off the tick threads.
+     * off the tick threads. When it throws, the world has its provisional spawn again.
      */
     void findSpawn(@NotNull Object level) {
         final Object options = genOptions.on(levelGenSettings.of(level));
-        setInitialSpawn.on(null, level, levelData.of(level), bonusChest.on(options),
-                isDebugWorld.on(getWorldData.on(server)), loadListener.of(level));
+        final Object data = levelData.of(level);
+        final Object provisional = getRespawnData.on(data);
+        try {
+            setInitialSpawn.on(null, level, data, bonusChest.on(options),
+                    isDebugWorld.on(getWorldData.on(server)), loadListener.of(level));
+            setInitialized.on(data, true);
+        } catch (final RuntimeException ex) {
+            setSpawn.on(data, provisional);
+            throw ex;
+        }
     }
 
     private @NotNull Identity identify(@NotNull WorldCreator creator) {
@@ -297,7 +310,7 @@ final class FoliaNmsWorldFactory {
 
     private static @NotNull WorldCreator withProvisionalSpawn(@NotNull WorldCreator creator) {
         return new WorldCreator(creator.name())
-                .forcedSpawnPosition(PROVISIONAL_SPAWN, 0, 0);
+                .forcedSpawnPosition(RuntimeWorldLoader.PROVISIONAL_SPAWN, 0, 0);
     }
 
     private void forget(@NotNull WorldCreator creator, @Nullable Object level) {

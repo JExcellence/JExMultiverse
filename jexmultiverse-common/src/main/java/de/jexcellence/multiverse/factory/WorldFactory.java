@@ -441,6 +441,7 @@ public class WorldFactory {
                 mvWorld.getType(), mvWorld.getPlotSizeOverride(), mvWorld.getRoadWidthOverride(),
                 mvWorld.getSchematicName()), true).thenApply(opened -> {
                     if (opened.isPresent()) {
+                        replaceProvisionalSpawn(mvWorld, opened.get());
                         cacheWorld(mvWorld);
                         applyWorldSettings(opened.get(), mvWorld);
                         logger.info("Loaded world '{}'", mvWorld.getIdentifier());
@@ -450,6 +451,25 @@ public class WorldFactory {
                     }
                     return opened;
                 });
+    }
+
+    /** Stores the spawn that a repeated search has found, when the row still holds the provisional one. */
+    private void replaceProvisionalSpawn(@NotNull MVWorld mvWorld, @NotNull World world) {
+        var found = world.getSpawnLocation();
+        if (!folia || !isProvisional(mvWorld.getSpawnLocation()) || isProvisional(found)) {
+            return;
+        }
+        mvWorld.setSpawnLocation(found);
+        repository.saveWorld(mvWorld).exceptionally(ex -> {
+            logger.error("Failed to store the spawn of world '{}'", mvWorld.getIdentifier(), ex);
+            return null;
+        });
+    }
+
+    private static boolean isProvisional(@Nullable Location spawn) {
+        var provisional = RuntimeWorldLoader.PROVISIONAL_SPAWN;
+        return spawn != null && spawn.getX() == provisional.x() && spawn.getY() == provisional.y()
+                && spawn.getZ() == provisional.z();
     }
 
     // ── World unloading ─────────────────────────────────────────────────────────
