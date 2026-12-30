@@ -37,6 +37,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.FileVisitOption;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
@@ -112,6 +113,9 @@ public class WorldFactory {
 
     /** Folders of a world that hold its chunks. */
     private static final Set<String> CHUNK_FOLDERS = Set.of("region", "entities", "poi");
+
+    /** All that older versions left in the folder of a world they failed to create on Folia. */
+    private static final Set<String> LEFTOVER_FILES = Set.of(LEVEL_DAT, "session.lock", "uid.dat");
 
     /** Folders inside a world folder of an older version, and the environment whose chunks they hold. */
     private static final Map<Path, World.Environment> DIMENSION_FOLDERS = Map.of(
@@ -263,12 +267,12 @@ public class WorldFactory {
     }
 
     /**
-     * Whether a folder with a {@code level.dat} already uses the name of a new world. On Folia it has
-     * to hold chunks, because older versions left bare ones there. Logs what to do instead.
+     * Whether a folder with a {@code level.dat} already uses the name of a new world. On Folia the
+     * leftover of an older version does not count. Logs what to do instead.
      */
     public boolean isFolderTaken(@NotNull String name) {
         var folder = legacyFolder(name);
-        if (!Files.isRegularFile(folder.resolve(LEVEL_DAT)) || (folia && !hasChunkData(folder))) {
+        if (!Files.isRegularFile(folder.resolve(LEVEL_DAT)) || (folia && isLeftover(name))) {
             return false;
         }
         logger.warn("World folder '{}' already exists on disk; use '/mv import {}' to adopt it "
@@ -278,14 +282,6 @@ public class WorldFactory {
 
     private static @NotNull Path legacyFolder(@NotNull String name) {
         return Bukkit.getWorldContainer().toPath().resolve(name);
-    }
-
-    private static boolean hasChunkData(@NotNull Path worldFolder) {
-        try {
-            return !dimensionFolders(worldFolder).isEmpty();
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
     }
 
     /** The folders with chunks inside a world folder, relative to it; the world folder itself is the empty path. */
@@ -345,6 +341,25 @@ public class WorldFactory {
     }
 
     /**
+     * Whether the world folder is what older versions left on Folia for every world they failed to
+     * create: a bare {@code level.dat}, and the void entry in the bukkit.yml of the working directory.
+     */
+    private static boolean isLeftover(@NotNull String name) {
+        var folder = legacyFolder(name);
+        if (Files.isSymbolicLink(folder) || !Files.isRegularFile(folder.resolve(LEVEL_DAT))
+                || !VOID_ENTRY.equals(YamlConfiguration.loadConfiguration(new File("bukkit.yml"))
+                        .getString("worlds." + name + ".generator"))) {
+            return false;
+        }
+        try (var entries = Files.list(folder)) {
+            return entries.allMatch(entry -> LEFTOVER_FILES.contains(entry.getFileName().toString())
+                    && Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /**
      * Whether opening a world goes on after the call returned, as on Folia. The world is then listed
      * by the server before its spawn is known.
      */
@@ -384,7 +399,7 @@ public class WorldFactory {
         }
         requireChunksOf(creator.environment(), creator.name());
         if (isNew) {
-            moveSkeletonAside(creator.name());
+            moveLeftoverAside(creator.name());
         }
         if (type == MVWorldType.DEFAULT) {
             applyConfiguredGenerator(creator, isNew);
@@ -410,22 +425,21 @@ public class WorldFactory {
     }
 
     /**
-     * Renames a folder that holds a {@code level.dat} but no chunks. Older versions left one for every
-     * world they failed to create, and the server would take its seed and void terrain over.
+     * Renames the leftover of an older version, whose seed and void terrain the server would take over.
      */
-    private void moveSkeletonAside(@NotNull String name) throws IOException {
-        var folder = legacyFolder(name);
-        if (!Files.isRegularFile(folder.resolve(LEVEL_DAT)) || hasChunkData(folder)) {
+    private void moveLeftoverAside(@NotNull String name) throws IOException {
+        if (!isLeftover(name)) {
             return;
         }
+        var folder = legacyFolder(name);
         var target = folder.resolveSibling(folder.getFileName() + ".unused-" + System.currentTimeMillis());
         Files.move(folder, target);
-        logger.info("Moved world folder {} without any chunks to {}", folder, target);
+        logger.info("Moved the leftover world folder {} of an older version to {}", folder, target);
     }
 
     /**
      * Gives the world the generator that bukkit.yml names for it. The void entry that older versions
-     * wrote for every world is removed instead when the world has neither a row nor chunks.
+     * wrote for every world is removed instead when the world has neither a row nor files.
      */
     private void applyConfiguredGenerator(@NotNull WorldCreator creator, boolean isNew) throws IOException {
         var file = new File("bukkit.yml");
@@ -435,8 +449,8 @@ public class WorldFactory {
         if (generator.isEmpty()) {
             return;
         }
-        if (isNew && VOID_ENTRY.equals(generator) && !hasChunkData(legacyFolder(creator.name()))
-                && !hasChunkData(resolveWorldFolder(creator.key().getKey()))) {
+        if (isNew && VOID_ENTRY.equals(generator) && !Files.isRegularFile(legacyFolder(creator.name()).resolve(LEVEL_DAT))
+                && dimensionFolders(resolveWorldFolder(creator.key().getKey())).isEmpty()) {
             config.set(key, null);
             config.save(file);
             logger.info("Removed the unused void generator of world '{}' from bukkit.yml", creator.name());
