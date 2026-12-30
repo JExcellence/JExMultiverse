@@ -244,6 +244,14 @@ public class WorldFactory {
     }
 
     /**
+     * Whether opening a world goes on after the call returned, as on Folia. The world is then listed
+     * by the server before its spawn is known.
+     */
+    public boolean opensInBackground() {
+        return folia;
+    }
+
+    /**
      * Has the server create the world: through the Bukkit API, on Folia through the
      * {@link RuntimeWorldLoader}. Completes on the main / global region thread, on Paper before it
      * returns.

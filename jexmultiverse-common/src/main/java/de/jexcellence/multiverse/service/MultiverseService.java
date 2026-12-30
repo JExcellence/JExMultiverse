@@ -37,9 +37,11 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 
 /**
@@ -75,6 +77,9 @@ public class MultiverseService implements MultiverseProvider {
      * load and tries to create a world that is about to be loaded from its row.
      */
     private final CompletableFuture<Void> ready = new CompletableFuture<>();
+
+    /** Creations that are not stored yet, by world name; only used where worlds open in the background. */
+    private final Map<String, Creation> creating = new ConcurrentHashMap<>();
 
     public MultiverseService(@NotNull MultiverseEdition edition,
                              @NotNull MVWorldRepository repository,
@@ -237,8 +242,12 @@ public class MultiverseService implements MultiverseProvider {
                                 @Nullable String effectiveSchematic,
                                 @Nullable String pasteSchematic) {}
 
+    /** A running creation and its result. */
+    private record Creation(@NotNull CreationSpec spec, @NotNull CompletableFuture<Optional<MVWorld>> result) {}
+
     /**
-     * Begins the actual creation, once no listener has objected.
+     * Begins the actual creation, once no listener has objected. A second request for the same world
+     * shares the running one; a different request for its name is turned down.
      *
      * @param spec what to build
      * @return a future completing with the created world
@@ -246,6 +255,17 @@ public class MultiverseService implements MultiverseProvider {
     private @NotNull CompletableFuture<Optional<MVWorld>> startCreation(
             @NotNull final CreationSpec spec) {
         var future = new CompletableFuture<Optional<MVWorld>>();
+        if (worldFactory.opensInBackground()) {
+            var running = creating.putIfAbsent(spec.name(), new Creation(spec, future));
+            if (running != null && running.spec().equals(spec)) {
+                return running.result().exceptionally(ex -> Optional.empty());
+            }
+            if (running != null) {
+                logger.warn("World '{}' is already being created", spec.name());
+                return CompletableFuture.completedFuture(Optional.empty());
+            }
+            future.whenComplete((world, failure) -> creating.remove(spec.name()));
+        }
         // PlatformScheduler.runSync hits GlobalRegionScheduler on Folia
         // (where Bukkit.createWorld requires the global region) and the
         // main thread on Paper. Bukkit.getScheduler() throws UOE on
@@ -1353,7 +1373,16 @@ public class MultiverseService implements MultiverseProvider {
     public @NotNull CompletableFuture<Optional<MVWorldSnapshot>> ensureWorld(@NotNull String name,
                                                                               World.@NotNull Environment environment,
                                                                               @NotNull MVWorldType type) {
-        return ready.thenCompose(v -> ensureWorldNow(name, environment, type));
+        return ready.thenCompose(v -> awaitCreation(name))
+                .thenCompose(v -> ensureWorldNow(name, environment, type));
+    }
+
+    /** Completes when no creation of this world is running, never exceptionally. */
+    private @NotNull CompletableFuture<Void> awaitCreation(@NotNull String name) {
+        var running = creating.get(name);
+        return running == null
+                ? CompletableFuture.completedFuture(null)
+                : running.result().handle((world, failure) -> null);
     }
 
     private @NotNull CompletableFuture<Optional<MVWorldSnapshot>> ensureWorldNow(@NotNull String name,
