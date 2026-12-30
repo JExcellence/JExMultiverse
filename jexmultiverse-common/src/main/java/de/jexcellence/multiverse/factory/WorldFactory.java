@@ -34,6 +34,7 @@ import org.jetbrains.annotations.Nullable;
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.FileVisitOption;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -293,7 +294,7 @@ public class WorldFactory {
         if (!Files.isDirectory(worldFolder)) {
             return found;
         }
-        try (var files = Files.walk(worldFolder)) {
+        try (var files = Files.walk(worldFolder, FileVisitOption.FOLLOW_LINKS)) {
             for (var file : (Iterable<Path>) files::iterator) {
                 var parent = worldFolder.relativize(file).getParent();
                 if (parent != null && CHUNK_FOLDERS.contains(parent.getFileName().toString())
@@ -303,6 +304,21 @@ public class WorldFactory {
             }
         }
         return found;
+    }
+
+    /**
+     * Refuses a world folder of an older version that is or holds a link. The server would move its chunks
+     * out and then fail, or drop a dead link. It copes with a linked chunk folder.
+     */
+    private static void requireNoLinks(@NotNull Path folder) throws IOException {
+        try (var files = Files.walk(folder, FileVisitOption.FOLLOW_LINKS)) {
+            var link = files.filter(file -> Files.isSymbolicLink(file)
+                    && !(Files.isDirectory(file) && CHUNK_FOLDERS.contains(file.getFileName().toString()))).findFirst();
+            if (link.isPresent()) {
+                throw new IllegalStateException("world folder " + folder.toAbsolutePath().normalize()
+                        + " cannot be taken over because " + link.get() + " is a link - nothing was changed");
+            }
+        }
     }
 
     /**
@@ -316,6 +332,7 @@ public class WorldFactory {
                 && !Files.isRegularFile(folder.resolve(LEVEL_DAT + "_old"))) {
             return;
         }
+        requireNoLinks(folder);
         var found = dimensionFolders(folder);
         if (found.isEmpty() || (found.size() == 1 && DIMENSION_FOLDERS.get(found.iterator().next()) == environment)) {
             return;
