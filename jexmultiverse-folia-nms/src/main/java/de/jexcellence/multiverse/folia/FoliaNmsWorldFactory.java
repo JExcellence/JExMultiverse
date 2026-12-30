@@ -71,7 +71,6 @@ final class FoliaNmsWorldFactory {
     private final Class<?> tLevelResource = type("net.minecraft.world.level.storage.LevelResource");
 
     private final Call getServer = call(tCraftServer, "getServer");
-    private final Call getGenerator = call(tCraftServer, "getGenerator", String.class);
     private final Call getBiomeProvider = call(tCraftServer, "getBiomeProvider", String.class);
     private final Read bukkitWorlds = read(tCraftServer, "worlds");
 
@@ -245,9 +244,7 @@ final class FoliaNmsWorldFactory {
         final long seed = (long) optionsSeed.on(options);
         final Object stem = resolveStem(dimensions, identity);
 
-        final ChunkGenerator generator = creator.generator() != null
-                ? creator.generator()
-                : (ChunkGenerator) getGenerator.on(craftServer, identity.name());
+        final ChunkGenerator generator = creator.generator();
         final BiomeProvider biomes = resolveBiomes(creator, generator, stem, loaded, seed);
 
         final Object savedData = newSavedDataStorage.with(

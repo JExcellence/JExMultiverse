@@ -25,6 +25,7 @@ import org.bukkit.GameRule;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.WorldCreator;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.generator.ChunkGenerator;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
@@ -102,6 +103,14 @@ public class WorldFactory {
 
     /** Spawn of a new VOID or PLOT world; these have no terrain to search for one. */
     private static final Position GENERATED_SPAWN = Position.fine(0.5, 65, 0.5);
+
+    private static final String LEVEL_DAT = "level.dat";
+
+    /** Folders of a world that hold its chunks. */
+    private static final Set<String> CHUNK_FOLDERS = Set.of("region", "entities", "poi");
+
+    /** Generator entry that older versions wrote to bukkit.yml for every world on Folia. */
+    private static final String VOID_ENTRY = "JExMultiverse:void";
 
     private static final int DELETE_ATTEMPTS = 3;
     private static final long DELETE_RETRY_DELAY_MS = 1_000L;
@@ -211,13 +220,10 @@ public class WorldFactory {
                     name, existing.getEnvironment());
             return CompletableFuture.completedFuture(Optional.of(existing));
         }
-        var folder = new File(Bukkit.getWorldContainer(), name);
-        if (!allowExisting && folder.isDirectory() && new File(folder, "level.dat").isFile()) {
-            logger.warn("World folder '{}' already exists on disk; use '/mv import {}' to adopt it "
-                    + "instead of creating a new one.", name, name);
+        if (!allowExisting && !folia && isFolderTaken(name)) {
             return CompletableFuture.completedFuture(Optional.empty());
         }
-        return createWorld(spec).handle((world, failure) -> {
+        return createWorld(spec, !allowExisting).handle((world, failure) -> {
             if (failure != null) {
                 // Log the actual message + exception type so the operator sees WHY,
                 // not just that it failed. Full stack still attached via the throwable arg.
@@ -244,6 +250,36 @@ public class WorldFactory {
     }
 
     /**
+     * Whether a folder with a {@code level.dat} already uses the name of a new world. On Folia it has
+     * to hold chunks, because older versions left bare ones there. Logs what to do instead.
+     */
+    public boolean isFolderTaken(@NotNull String name) {
+        var folder = legacyFolder(name);
+        if (!Files.isRegularFile(folder.resolve(LEVEL_DAT)) || (folia && !hasChunkData(folder))) {
+            return false;
+        }
+        logger.warn("World folder '{}' already exists on disk; use '/mv import {}' to adopt it "
+                + "instead of creating a new one.", name, name);
+        return true;
+    }
+
+    private static @NotNull Path legacyFolder(@NotNull String name) {
+        return Bukkit.getWorldContainer().toPath().resolve(name);
+    }
+
+    private static boolean hasChunkData(@NotNull Path worldFolder) {
+        if (!Files.isDirectory(worldFolder)) {
+            return false;
+        }
+        try (var files = Files.walk(worldFolder)) {
+            return files.anyMatch(file -> CHUNK_FOLDERS.contains(file.getParent().getFileName().toString())
+                    && Files.isRegularFile(file));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /**
      * Whether opening a world goes on after the call returned, as on Folia. The world is then listed
      * by the server before its spawn is known.
      */
@@ -255,8 +291,10 @@ public class WorldFactory {
      * Has the server create the world: through the Bukkit API, on Folia through the
      * {@link RuntimeWorldLoader}. Completes on the main / global region thread, on Paper before it
      * returns.
+     *
+     * @param isNew whether no row describes the world yet
      */
-    private @NotNull CompletableFuture<World> createWorld(@NotNull WorldSpec spec) {
+    private @NotNull CompletableFuture<World> createWorld(@NotNull WorldSpec spec, boolean isNew) {
         try {
             var creator = new WorldCreator(spec.name()).environment(spec.environment());
             var generator = getGeneratorForType(spec.type(), spec.plotSizeOverride(),
@@ -264,7 +302,7 @@ public class WorldFactory {
             if (generator != null) {
                 creator.generator(generator);
             }
-            return folia ? createFoliaWorld(creator, spec.type())
+            return folia ? createFoliaWorld(creator, spec.type(), isNew)
                     : CompletableFuture.completedFuture(creator.createWorld());
         } catch (Exception e) {
             return CompletableFuture.failedFuture(e);
@@ -272,13 +310,19 @@ public class WorldFactory {
     }
 
     private @NotNull CompletableFuture<World> createFoliaWorld(@NotNull WorldCreator creator,
-                                                               @NotNull MVWorldType type) {
+                                                               @NotNull MVWorldType type,
+                                                               boolean isNew) throws IOException {
         var loader = RuntimeWorldLoaderResolver.resolve(logger);
         if (loader.isEmpty()) {
             return CompletableFuture.failedFuture(new IllegalStateException(
                     "no RuntimeWorldLoader on the classpath, the folia-nms module is missing"));
         }
-        if (type != MVWorldType.DEFAULT) {
+        if (isNew) {
+            moveSkeletonAside(creator.name());
+        }
+        if (type == MVWorldType.DEFAULT) {
+            applyConfiguredGenerator(creator, isNew);
+        } else {
             creator.forcedSpawnPosition(GENERATED_SPAWN, 0, 0);
         }
         var opened = new CompletableFuture<World>();
@@ -297,6 +341,42 @@ public class WorldFactory {
             }
         });
         return opened;
+    }
+
+    /**
+     * Renames a folder that holds a {@code level.dat} but no chunks. Older versions left one for every
+     * world they failed to create, and the server would take its seed and void terrain over.
+     */
+    private void moveSkeletonAside(@NotNull String name) throws IOException {
+        var folder = legacyFolder(name);
+        if (!Files.isRegularFile(folder.resolve(LEVEL_DAT)) || hasChunkData(folder)) {
+            return;
+        }
+        var target = folder.resolveSibling(folder.getFileName() + ".unused-" + System.currentTimeMillis());
+        Files.move(folder, target);
+        logger.info("Moved world folder {} without any chunks to {}", folder, target);
+    }
+
+    /**
+     * Gives the world the generator that bukkit.yml names for it. The void entry that older versions
+     * wrote for every world is removed instead when the world has neither a row nor chunks.
+     */
+    private void applyConfiguredGenerator(@NotNull WorldCreator creator, boolean isNew) throws IOException {
+        var file = new File("bukkit.yml");
+        var config = YamlConfiguration.loadConfiguration(file);
+        var key = "worlds." + creator.name() + ".generator";
+        var generator = config.getString(key, "");
+        if (generator.isEmpty()) {
+            return;
+        }
+        if (isNew && VOID_ENTRY.equals(generator) && !hasChunkData(legacyFolder(creator.name()))
+                && !hasChunkData(resolveWorldFolder(creator.key().getKey()))) {
+            config.set(key, null);
+            config.save(file);
+            logger.info("Removed the unused void generator of world '{}' from bukkit.yml", creator.name());
+            return;
+        }
+        creator.generator(generator);
     }
 
     /**

@@ -188,6 +188,19 @@ public class MultiverseService implements MultiverseProvider {
                                                                      @Nullable Integer plotSizeOverride,
                                                                      @Nullable Integer roadWidthOverride,
                                                                      @Nullable String schematicName) {
+        if (worldFactory.opensInBackground() && worldFactory.isFolderTaken(name)) {
+            return CompletableFuture.completedFuture(Optional.empty());
+        }
+        return createOrOpenWorld(name, environment, type, plotSizeOverride, roadWidthOverride, schematicName);
+    }
+
+    /** Like {@link #createWorld}, but on Folia it opens an unmanaged world folder of that name. */
+    private @NotNull CompletableFuture<Optional<MVWorld>> createOrOpenWorld(@NotNull String name,
+                                                                            World.@NotNull Environment environment,
+                                                                            @NotNull MVWorldType type,
+                                                                            @Nullable Integer plotSizeOverride,
+                                                                            @Nullable Integer roadWidthOverride,
+                                                                            @Nullable String schematicName) {
         if (isAtWorldLimit()) {
             logger.warn("World limit reached ({}/{}), cannot create '{}'",
                     getWorldCount(), getMaxWorlds(), name);
@@ -265,15 +278,41 @@ public class MultiverseService implements MultiverseProvider {
                 return CompletableFuture.completedFuture(Optional.empty());
             }
             future.whenComplete((world, failure) -> creating.remove(spec.name()));
+            openStoredOrCreate(spec, future);
+        } else {
+            // PlatformScheduler.runSync hits GlobalRegionScheduler on Folia
+            // (where Bukkit.createWorld requires the global region) and the
+            // main thread on Paper. Bukkit.getScheduler() throws UOE on
+            // Folia outright.
+            scheduler.runSync(() -> openAndPersist(spec, future));
         }
-        // PlatformScheduler.runSync hits GlobalRegionScheduler on Folia
-        // (where Bukkit.createWorld requires the global region) and the
-        // main thread on Paper. Bukkit.getScheduler() throws UOE on
-        // Folia outright.
-        scheduler.runSync(() -> openAndPersist(spec, future));
         return future.exceptionally(ex -> {
             logger.error("Failed to create world '{}'", spec.name(), ex);
             return Optional.empty();
+        });
+    }
+
+    /**
+     * Opens the world as its row describes it when there is one, for example because it did not load
+     * at startup. Only a world without a row is new.
+     */
+    private void openStoredOrCreate(@NotNull CreationSpec spec,
+                                    @NotNull CompletableFuture<Optional<MVWorld>> future) {
+        repository.findByIdentifierAsync(spec.name()).thenAccept(row -> scheduler.runSync(() -> {
+            if (row.isEmpty()) {
+                openAndPersist(spec, future);
+                return;
+            }
+            worldFactory.loadWorld(row.get()).whenComplete((opened, failure) -> {
+                if (failure != null) {
+                    future.completeExceptionally(failure);
+                } else {
+                    future.complete(opened.map(world -> row.get()));
+                }
+            });
+        })).exceptionally(ex -> {
+            future.completeExceptionally(ex);
+            return null;
         });
     }
 
@@ -1423,7 +1462,7 @@ public class MultiverseService implements MultiverseProvider {
             return adoptLoadedWorld(liveWorld, type);
         }
 
-        return createWorld(name, environment, type).thenApply(opt ->
+        return createOrOpenWorld(name, environment, type, null, null, null).thenApply(opt ->
                 opt.map(MVWorld::toSnapshot));
     }
 
