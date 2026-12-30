@@ -437,12 +437,23 @@ public class WorldFactory {
         logger.info("Moved the leftover world folder {} of an older version to {}", folder, target);
     }
 
+    /** The server's bukkit.yml, which {@code --bukkit-settings} can place elsewhere. */
+    private static @NotNull File bukkitSettings() throws IOException {
+        try {
+            var file = Bukkit.getServer().getClass().getDeclaredMethod("getConfigFile");
+            file.setAccessible(true);
+            return (File) file.invoke(Bukkit.getServer());
+        } catch (ReflectiveOperationException e) {
+            throw new IOException("cannot tell where the server keeps its bukkit.yml", e);
+        }
+    }
+
     /**
      * Gives the world the generator that bukkit.yml names for it. The void entry that older versions
      * wrote for every world is removed instead when the world has neither a row nor files.
      */
     private void applyConfiguredGenerator(@NotNull WorldCreator creator, boolean isNew) throws IOException {
-        var file = new File("bukkit.yml");
+        var file = bukkitSettings();
         var config = YamlConfiguration.loadConfiguration(file);
         var key = "worlds." + creator.name() + ".generator";
         var generator = config.getString(key, "");
