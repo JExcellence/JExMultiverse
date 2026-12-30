@@ -16,6 +16,7 @@ import org.bukkit.Registry;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -49,6 +50,7 @@ public class MultiverseGameRulesView extends MultiverseBaseView {
     private static final String UNMANAGED = "unmanaged";
     private static final String MUTED = "muted";
 
+    private final State<JavaPlugin> pluginState = initialState(MultiverseEditorView.DATA_PLUGIN);
     private final State<MVWorld> worldState = initialState(MultiverseEditorView.DATA_WORLD);
     private final State<WorldFactory> factoryState = initialState(MultiverseEditorView.DATA_FACTORY);
 
@@ -105,6 +107,12 @@ public class MultiverseGameRulesView extends MultiverseBaseView {
 
     private void onRuleClick(@NotNull SlotClickContext click, @NotNull GameRule<?> rule) {
         MVWorld target = worldState.get(click);
+        changeWorld(pluginState.get(click), click.getPlayer(), () -> stage(click, target, rule),
+                word -> answer(click, target, rule, word));
+    }
+
+    private @NotNull String stage(@NotNull SlotClickContext click, @NotNull MVWorld target,
+                                  @NotNull GameRule<?> rule) {
         String name = WorldFactory.gameRuleName(rule);
         Map<String, String> staged = new HashMap<>(target.getGameRules());
         if (click.isRightClick()) {
@@ -117,9 +125,14 @@ public class MultiverseGameRulesView extends MultiverseBaseView {
         if (live != null) {
             factoryState.get(click).applyWorldSettings(live, target);
         }
+        return stateWord(staged.get(name));
+    }
+
+    private static void answer(@NotNull SlotClickContext click, @NotNull MVWorld target,
+                               @NotNull GameRule<?> rule, @NotNull String word) {
         MultiverseCards.msg("multiverse_gamerules_ui.updated").prefix()
-                .with("rule", name)
-                .with("value", MultiverseCards.text(click.getPlayer(), WorldEditorCards.WORD + stateWord(staged.get(name))))
+                .with("rule", WorldFactory.gameRuleName(rule))
+                .with("value", MultiverseCards.text(click.getPlayer(), WorldEditorCards.WORD + word))
                 .send(click.getPlayer());
         click.getClickedContainer().renderItem(click.getClickedSlot(), ruleCard(click.getPlayer(), target, rule));
         click.getClickedContainer().renderItem(MultiverseLayout.SLOT_HEADER, header(click.getPlayer(), target));

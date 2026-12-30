@@ -229,13 +229,6 @@ public final class MultiverseHandler {
             return;
         }
 
-        if (!service.isTypeSupportedOnPlatform(worldType)) {
-            r18n().msg("multiverse.type_not_supported_on_platform").prefix()
-                    .with("type", worldType.name())
-                    .send(sender);
-            return;
-        }
-
         if (service.isAtWorldLimit()) {
             r18n().msg("multiverse.world_limit_reached").prefix()
                     .with("max", String.valueOf(service.getMaxWorlds()))
@@ -296,8 +289,7 @@ public final class MultiverseHandler {
             r18n().msg("multiverse.import_already_managed").prefix().with(KEY_WORLD_NAME, name).send(sender);
             return;
         }
-        var folder = new java.io.File(Bukkit.getWorldContainer(), name);
-        if (Bukkit.getWorld(name) == null && !new java.io.File(folder, "level.dat").isFile()) {
+        if (Bukkit.getWorld(name) == null && !worldFactory.hasLevelData(name)) {
             r18n().msg("multiverse.import_folder_not_found").prefix().with(KEY_WORLD_NAME, name).send(sender);
             return;
         }
@@ -335,6 +327,10 @@ public final class MultiverseHandler {
             return;
         }
 
+        if (refusedOnFolia(sender, identifier)) {
+            return;
+        }
+
         service.unloadWorld(identifier, save).thenAccept(ok ->
                 PlatformScheduler.of(plugin).runSync(() ->
                         r18n().msg(Boolean.TRUE.equals(ok)
@@ -357,6 +353,10 @@ public final class MultiverseHandler {
             r18n().msg("multiverse.reset.confirm_required").prefix()
                     .with(KEY_WORLD_NAME, identifier)
                     .send(sender);
+            return;
+        }
+
+        if (refusedOnFolia(sender, identifier)) {
             return;
         }
 
@@ -384,6 +384,10 @@ public final class MultiverseHandler {
             r18n().msg("multiverse.clone.target_exists").prefix()
                     .with("target", target)
                     .send(sender);
+            return;
+        }
+
+        if (refusedOnFolia(sender, source)) {
             return;
         }
 
@@ -417,6 +421,10 @@ public final class MultiverseHandler {
         var sender = ctx.sender();
         var world = ctx.require(KEY_WORLD, MVWorld.class);
 
+        if (refusedOnFolia(sender, world.getIdentifier())) {
+            return;
+        }
+
         r18n().msg("multiverse.deleting_world").prefix()
                 .with(KEY_WORLD_NAME, world.getIdentifier())
                 .send(sender);
@@ -440,6 +448,17 @@ public final class MultiverseHandler {
                             .send(sender));
             return null;
         });
+    }
+
+    /** Tells the sender why a loaded world cannot be unloaded, reset, cloned or deleted on Folia. */
+    private boolean refusedOnFolia(@NotNull CommandSender sender, @NotNull String identifier) {
+        if (!worldFactory.refusesUnload(identifier)) {
+            return false;
+        }
+        r18n().msg("multiverse.folia_stays_loaded").prefix()
+                .with(KEY_WORLD_NAME, identifier)
+                .send(sender);
+        return true;
     }
 
     private void onEdit(@NotNull CommandContext ctx) {
@@ -523,9 +542,12 @@ public final class MultiverseHandler {
                 .with(KEY_WORLD_NAME, world.getIdentifier())
                 .send(sender);
 
-        PlatformScheduler.of(plugin).runSync(() -> {
-            var loaded = worldFactory.loadWorld(world);
-            if (loaded != null) {
+        PlatformScheduler.of(plugin).runSync(() -> worldFactory.loadWorld(world).whenComplete((loaded, failure) -> {
+            if (failure != null) {
+                plugin.getLogger().log(Level.SEVERE, failure,
+                        () -> "Failed to load world '" + world.getIdentifier() + "'");
+            }
+            if (failure == null && loaded.isPresent()) {
                 r18n().msg("multiverse.load_success").prefix()
                         .with(KEY_WORLD_NAME, world.getIdentifier())
                         .send(sender);
@@ -534,7 +556,7 @@ public final class MultiverseHandler {
                         .with(KEY_WORLD_NAME, world.getIdentifier())
                         .send(sender);
             }
-        });
+        }));
     }
 
     /**

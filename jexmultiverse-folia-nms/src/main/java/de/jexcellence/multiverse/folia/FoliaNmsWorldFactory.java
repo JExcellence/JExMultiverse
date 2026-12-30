@@ -1,483 +1,328 @@
 package de.jexcellence.multiverse.folia;
 
+import com.google.gson.JsonObject;
+import de.jexcellence.multiverse.folia.ServerReflection.Call;
+import de.jexcellence.multiverse.folia.ServerReflection.Create;
+import de.jexcellence.multiverse.folia.ServerReflection.Read;
+import de.jexcellence.multiverse.spi.RuntimeWorldLoader;
 import org.bukkit.Bukkit;
+import org.bukkit.NamespacedKey;
 import org.bukkit.World;
+import org.bukkit.WorldCreator;
+import org.bukkit.generator.BiomeProvider;
+import org.bukkit.generator.ChunkGenerator;
+import org.bukkit.generator.WorldInfo;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
-import java.lang.reflect.Constructor;
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.Executor;
+
+import static de.jexcellence.multiverse.folia.ServerReflection.call;
+import static de.jexcellence.multiverse.folia.ServerReflection.create;
+import static de.jexcellence.multiverse.folia.ServerReflection.read;
+import static de.jexcellence.multiverse.folia.ServerReflection.type;
 
 /**
- * Reflective driver for Paper/Folia 1.21.11's new world-creation API.
+ * Builds and registers a world the way Paper 26.3's {@code CraftServer#createWorld} does, for Folia,
+ * which throws there although the server core below can still do it.
  *
- * <p>The Paper 1.21.11 refactor replaced the manual {@code ServerLevel}
- * constructor invocation (16+ params) with a single
- * {@code MinecraftServer#createLevel(LevelStem, WorldLoadingInfo,
- * LevelStorageAccess, PrimaryLevelData)} call that does all the heavy
- * lifting internally - including reading
- * {@code CraftServer#getGenerator(name)} for the chunk generator override.
+ * <p>Every server member is bound in the constructor, so a server that lacks one refuses before
+ * anything is created or migrated.
  *
- * <p>Our job here is:
- * <ol>
- *   <li>Open a {@code LevelStorageAccess} for the world directory;</li>
- *   <li>Call {@code PaperWorldLoader.getLevelData(access)} to read or
- *       initialise the data tag;</li>
- *   <li>Build a {@code PrimaryLevelData} (new world → {@code Main
- *       .createNewWorldData}; existing → {@code LevelStorageSource
- *       .getLevelDataAndDimensions});</li>
- *   <li>Pick a {@code LevelStem} template (OVERWORLD/NETHER/END) from
- *       the registry;</li>
- *   <li>Construct a {@code WorldLoadingInfo} with a <em>unique</em>
- *       {@code stemKey} (so the dimensionKey doesn't collide with the
- *       default world);</li>
- *   <li>Invoke {@code createLevel(...)} which registers the level with
- *       {@code MinecraftServer.levels} and Bukkit;</li>
- *   <li>Return {@code Bukkit.getWorld(name)}.</li>
- * </ol>
- *
- * <p>All NMS access is reflective and cached. Missing bindings throw
- * {@link IllegalStateException} with the bind name so failures point
- * directly at the moved/renamed symbol.
- *
- * @author JExcellence
- * @since 3.5.0
+ * <p>One step differs: the search for a new world's spawn loads chunks and would block the global
+ * region. The world registers with a provisional spawn instead and {@link #findSpawn} runs the
+ * server's own search afterwards, off the tick threads. Until that is done the world counts as not
+ * initialized, so a stop in between or a failed search leaves it to be searched when it next opens.
  */
 final class FoliaNmsWorldFactory {
 
-    /** Cached reflection bindings - populated lazily, then immutable. */
-    private static final ConcurrentHashMap<String, Object> BINDINGS = new ConcurrentHashMap<>();
+    private final Class<?> tServer = type("net.minecraft.server.MinecraftServer");
+    private final Class<?> tCraftServer = type("org.bukkit.craftbukkit.CraftServer");
+    private final Class<?> tLevel = type("net.minecraft.server.level.ServerLevel");
+    private final Class<?> tLevelData = type("net.minecraft.world.level.storage.ServerLevelData");
+    private final Class<?> tLoadListener = type("net.minecraft.server.level.progress.LevelLoadListener");
+    private final Class<?> tResourceKey = type("net.minecraft.resources.ResourceKey");
+    private final Class<?> tRegistries = type("net.minecraft.core.registries.Registries");
+    private final Class<?> tRegistryAccess = type("net.minecraft.core.RegistryAccess");
+    private final Class<?> tRegistryLookup = type("net.minecraft.core.HolderLookup$Provider");
+    private final Class<?> tStorage = type("net.minecraft.world.level.storage.LevelStorageSource");
+    private final Class<?> tStorageAccess =
+            type("net.minecraft.world.level.storage.LevelStorageSource$LevelStorageAccess");
+    private final Class<?> tSavedData = type("net.minecraft.world.level.saveddata.SavedData");
+    private final Class<?> tSavedDataType = type("net.minecraft.world.level.saveddata.SavedDataType");
+    private final Class<?> tSavedDataStorage = type("net.minecraft.world.level.storage.SavedDataStorage");
+    private final Class<?> tDataFixer = type("com.mojang.datafixers.DataFixer");
+    private final Class<?> tStem = type("net.minecraft.world.level.dimension.LevelStem");
+    private final Class<?> tGenSettings = type("net.minecraft.world.level.levelgen.WorldGenSettings");
+    private final Class<?> tDimensions = type("net.minecraft.world.level.levelgen.WorldDimensions");
+    private final Class<?> tOptions = type("net.minecraft.world.level.levelgen.WorldOptions");
+    private final Class<?> tDimensionSpec =
+            type("net.minecraft.server.dedicated.DedicatedServerProperties$WorldDimensionData");
+    private final Class<?> tWorldData = type("net.minecraft.world.level.storage.WorldData");
+    private final Class<?> tLoader = type("io.papermc.paper.world.PaperWorldLoader");
+    private final Class<?> tLoadedData = type("io.papermc.paper.world.PaperWorldLoader$LoadedWorldData");
+    private final Class<?> tLevelOverrides = type("io.papermc.paper.world.saveddata.PaperLevelOverrides");
+    private final Class<?> tLevelResource = type("net.minecraft.world.level.storage.LevelResource");
 
-    private static final String NMS_REGISTRIES  = "net.minecraft.core.registries.Registries";
-    private static final String FIELD_LEVEL_STEM = "LEVEL_STEM";
+    private final Call getServer = call(tCraftServer, "getServer");
+    private final Call getBiomeProvider = call(tCraftServer, "getBiomeProvider", String.class);
+    private final Read bukkitWorlds = read(tCraftServer, "worlds");
 
-    private FoliaNmsWorldFactory() {
+    private final Read storageSource = read(tServer, "storageSource");
+    private final Call registryAccess = call(tServer, "registryAccess");
+    private final Call getWorldData = call(tServer, "getWorldData");
+    private final Call getFixerUpper = call(tServer, "getFixerUpper");
+    private final Call addLevel = call(tServer, "addLevel", tLevel);
+    private final Call removeLevel = call(tServer, "removeLevel", tLevel);
+    private final Call initWorld = call(tServer, "initWorld", tLevel, WorldCreator.class);
+    private final Call prepareLevel = call(tServer, "prepareLevel", tLevel);
+    private final Call setInitialSpawn = call(tServer, "setInitialSpawn",
+            tLevel, tLevelData, boolean.class, boolean.class, tLoadListener);
+
+    private final Read dimensionRegistry = read(tRegistries, "DIMENSION");
+    private final Read stemRegistry = read(tRegistries, "LEVEL_STEM");
+    private final Call lookupRegistry = call(tRegistryAccess, "lookupOrThrow", tResourceKey);
+    private final Call registryValue = call(type("net.minecraft.core.Registry"), "getValue", tResourceKey);
+    private final Call holderValue = call(type("net.minecraft.core.Holder"), "value");
+    private final Call toResourceKey = call(type("org.bukkit.craftbukkit.util.CraftNamespacedKey"),
+            "toResourceKey", tResourceKey, NamespacedKey.class);
+
+    private final Call migrateApiWorld = call(type("io.papermc.paper.world.migration.WorldFolderMigration"),
+            "migrateApiWorld", tStorageAccess, tRegistryLookup, String.class, tResourceKey, tResourceKey);
+    private final Call loadWorldData = call(tLoader, "loadWorldData", tServer, tResourceKey, String.class);
+    private final Call loadedName = call(tLoadedData, "bukkitName");
+    private final Call loadedUuid = call(tLoadedData, "uuid");
+    private final Call loadedOverrides = call(tLoadedData, "levelOverrides");
+    private final Call setHardcore = call(tLevelOverrides, "setHardcore", boolean.class);
+
+    private final Read genSettingsType = read(tGenSettings, "TYPE");
+    private final Create newGenSettings = create(tGenSettings, tOptions, tDimensions);
+    private final Call genOptions = call(tGenSettings, "options");
+    private final Call genDimensions = call(tGenSettings, "dimensions");
+    private final Create newOptions = create(tOptions, long.class, boolean.class, boolean.class);
+    private final Call optionsSeed = call(tOptions, "seed");
+    private final Call bonusChest = call(tOptions, "generateBonusChest");
+    private final Create newDimensionSpec = create(tDimensionSpec, JsonObject.class, String.class);
+    private final Call buildDimensions = call(tDimensionSpec, "create", tRegistryLookup);
+    private final Call stemOf = call(tDimensions, "get", tResourceKey);
+    private final Call stemType = call(tStem, "type");
+    private final Call stemGenerator = call(tStem, "generator");
+
+    private final Call readSavedData = call(tStorage, "readExistingSavedData",
+            tStorageAccess, tResourceKey, tRegistryLookup, tSavedDataType);
+    private final Call dataResult = call(type("com.mojang.serialization.DataResult"), "result");
+    private final Call dimensionPath = call(tStorageAccess, "getDimensionPath", tResourceKey);
+    private final Read dataFolder = read(tLevelResource, "DATA");
+    private final Call resourceId = call(tLevelResource, "id");
+    private final Create newSavedDataStorage = create(tSavedDataStorage, Path.class, tDataFixer, tRegistryLookup);
+    private final Call storeSavedData = call(tSavedDataStorage, "set", tSavedDataType, tSavedData);
+
+    private final Call enabledFeatures = call(tWorldData, "enabledFeatures");
+    private final Call isDebugWorld = call(tWorldData, "isDebugWorld");
+    private final Call obfuscateSeed = call(type("net.minecraft.world.level.biome.BiomeManager"),
+            "obfuscateSeed", long.class);
+    private final Call backgroundExecutor = call(type("net.minecraft.util.Util"), "backgroundExecutor");
+    private final Create newWorldInfo = create(type("org.bukkit.craftbukkit.generator.CraftWorldInfo"),
+            String.class, NamespacedKey.class, long.class, type("net.minecraft.world.flag.FeatureFlagSet"),
+            World.Environment.class, type("net.minecraft.world.level.dimension.DimensionType"),
+            type("net.minecraft.world.level.chunk.ChunkGenerator"), tRegistryAccess, UUID.class);
+
+    private final Create newPhantomSpawner = create(type("net.minecraft.world.level.levelgen.PhantomSpawner"));
+    private final Create newPatrolSpawner = create(type("net.minecraft.world.level.levelgen.PatrolSpawner"));
+    private final Create newCatSpawner = create(type("net.minecraft.world.entity.npc.CatSpawner"));
+    private final Create newVillageSiege = create(type("net.minecraft.world.entity.ai.village.VillageSiege"));
+    private final Create newTraderSpawner = create(
+            type("net.minecraft.world.entity.npc.wanderingtrader.WanderingTraderSpawner"), tSavedDataStorage);
+
+    private final Create newLevel = create(tLevel,
+            tServer, Executor.class, tStorageAccess, tGenSettings, tResourceKey, tStem, boolean.class, long.class,
+            List.class, boolean.class, tResourceKey, World.Environment.class, ChunkGenerator.class,
+            BiomeProvider.class, tSavedDataStorage, tLoadedData);
+    private final Call setSpawnSettings = call(tLevel, "setSpawnSettings", boolean.class);
+    private final Call getWorld = call(tLevel, "getWorld");
+    private final Read levelData = read(tLevel, "serverLevelData");
+    private final Read levelGenSettings = read(tLevel, "worldGenSettings");
+    private final Read loadListener = read(tLevel, "levelLoadListener");
+    private final Call isInitialized = call(tLevelData, "isInitialized");
+    private final Call setInitialized = call(tLevelData, "setInitialized", boolean.class);
+    private final Call getRespawnData = call(tLevelData, "getRespawnData");
+    private final Call setSpawn = call(tLevelData, "setSpawn",
+            type("net.minecraft.world.level.storage.LevelData$RespawnData"));
+
+    private final Object craftServer = Bukkit.getServer();
+    private final Object server = getServer.on(craftServer);
+    private final Object registries = registryAccess.on(server);
+    private final Object storage = storageSource.of(server);
+
+    /** A registered world; {@code needsSpawn} says whether {@link #findSpawn} still has to run. */
+    record Registered(@NotNull Object level, @NotNull World world, boolean needsSpawn) {
     }
 
-    // ─────────────────────────────────────────────────────────────────────
-    //  Entry point
-    // ─────────────────────────────────────────────────────────────────────
-
-    static @NotNull World registerWorld(@NotNull String worldName,
-                                         World.@NotNull Environment environment) throws Exception {
-        final NmsClasses nms = new NmsClasses();
-        final Object craftServer = Bukkit.getServer();
-        final Object console = nms.cCraftServer.getMethod("getServer").invoke(craftServer);
-
-        verifyMainLevelExists(nms.cMinecraftServer, console);
-
-        final Object stemRegistryKey = field(nms.cRegistries, FIELD_LEVEL_STEM);
-        final Object templateStemKey = resolveStemKey(nms.cLevelStem, environment);
-        final Object templateStem    = resolveTemplateStem(nms, console, stemRegistryKey, templateStemKey);
-
-        final Object uniqueStemKey = buildUniqueStemKey(nms, stemRegistryKey, worldName);
-        final Object access        = buildLevelStorageAccess(nms, craftServer, worldName, templateStemKey);
-        final Object primaryData   = buildPrimaryLevelData(nms, access, console);
-
-        checkNameIfSupported(nms.cPrimaryLevelData, primaryData, worldName);
-
-        final Object loadingInfo = buildWorldLoadingInfo(nms, environment, worldName, uniqueStemKey);
-        invokCreateLevel(nms, console, templateStem, loadingInfo, access, primaryData);
-
-        final World bukkitWorld = Bukkit.getWorld(worldName);
-        if (bukkitWorld == null) {
-            throw new NmsWorldLoadException(
-                    "createLevel completed but Bukkit.getWorld('" + worldName + "') is null");
-        }
-        tickEntityManagerIfFolia(nms.cFeatureHooks, bukkitWorld);
-        return bukkitWorld;
-    }
-
-    // ── registerWorld helpers ─────────────────────────────────────────────
-
-    private static void verifyMainLevelExists(@NotNull Class<?> cMinecraftServer,
-                                               @NotNull Object console) throws Exception {
-        if (!((Iterable<?>) cMinecraftServer.getMethod("getAllLevels").invoke(console)).iterator().hasNext()) {
-            throw new NmsWorldLoadException("Cannot create worlds before main level is created");
-        }
-    }
-
-    private static @NotNull Object resolveStemKey(@NotNull Class<?> cLevelStem,
-                                                    World.@NotNull Environment environment) {
-        return switch (environment) {
-            case NETHER  -> field(cLevelStem, "NETHER");
-            case THE_END -> field(cLevelStem, "END");
-            default      -> field(cLevelStem, "OVERWORLD");
-        };
-    }
-
-    private static @NotNull Object resolveTemplateStem(@NotNull NmsClasses nms,
-                                                         @NotNull Object console,
-                                                         @NotNull Object stemRegistryKey,
-                                                         @NotNull Object templateStemKey) throws Exception {
-        final Object registryAccess = nms.cMinecraftServer.getMethod("registryAccess").invoke(console);
-        final Object stemRegistry   = invokeLookupOrThrow(registryAccess, stemRegistryKey);
-        final Object templateStem   = registryLookup(stemRegistry, templateStemKey, nms.cResourceKey);
-        if (templateStem == null) {
-            throw new NmsWorldLoadException("Stem template not found in registry");
-        }
-        return templateStem;
-    }
-
-    private static @NotNull Object buildUniqueStemKey(@NotNull NmsClasses nms,
-                                                        @NotNull Object stemRegistryKey,
-                                                        @NotNull String worldName) throws Exception {
-        final Object uniqueId = newIdentifier(nms.cIdentifier, "jexmultiverse", worldName);
-        return nms.cResourceKey.getMethod("create", nms.cResourceKey, nms.cIdentifier)
-                .invoke(null, stemRegistryKey, uniqueId);
-    }
-
-    private static @NotNull Object buildLevelStorageAccess(@NotNull NmsClasses nms,
-                                                             @NotNull Object craftServer,
-                                                             @NotNull String worldName,
-                                                             @NotNull Object templateStemKey) throws Exception {
-        final Path worldContainer = ((java.io.File) nms.cCraftServer
-                .getMethod("getWorldContainer").invoke(craftServer)).toPath();
-        final Object storageSource = nms.cLevelStorageSrc
-                .getMethod("createDefault", Path.class).invoke(null, worldContainer);
-        return nms.cLevelStorageSrc
-                .getMethod("validateAndCreateAccess", String.class, nms.cResourceKey)
-                .invoke(storageSource, worldName, templateStemKey);
-    }
-
-    private static @NotNull Object buildPrimaryLevelData(@NotNull NmsClasses nms,
-                                                           @NotNull Object access,
-                                                           @NotNull Object console) throws Exception {
-        final Object levelDataResult = nms.cPaperWorldLoader
-                .getMethod("getLevelData", nms.cLevelStorageAcc).invoke(null, access);
-        final boolean fatalError = (boolean) nms.cLevelDataResult
-                .getMethod("fatalError").invoke(levelDataResult);
-        if (fatalError) {
-            throw new NmsWorldLoadException("PaperWorldLoader.getLevelData reported fatalError");
-        }
-        final Object dataTag = nms.cLevelDataResult.getMethod("dataTag").invoke(levelDataResult);
-        return (dataTag == null)
-                ? createNewWorldData(nms.cMain, console, nms.cMinecraftServer)
-                : loadExistingWorldData(nms.cLevelStorageSrc, dataTag, console, nms.cMinecraftServer);
-    }
-
-    private static void checkNameIfSupported(@NotNull Class<?> cPrimaryLevelData,
-                                              @NotNull Object primaryData,
-                                              @NotNull String worldName) {
-        try {
-            cPrimaryLevelData.getMethod("checkName", String.class).invoke(primaryData, worldName);
-        } catch (final Exception ignored) {
-            // Method may not exist on all Paper builds; non-fatal
-        }
-    }
-
-    private static @NotNull Object buildWorldLoadingInfo(@NotNull NmsClasses nms,
-                                                           World.@NotNull Environment environment,
-                                                           @NotNull String worldName,
-                                                           @NotNull Object uniqueStemKey) throws Exception {
-        final int dimensionInt = switch (environment) {
-            case NETHER  -> -1;
-            case THE_END -> 1;
-            default      -> 0;
-        };
-        return nms.cWorldLoadingInfo
-                .getConstructor(int.class, String.class, String.class, nms.cResourceKey, boolean.class)
-                .newInstance(dimensionInt, worldName,
-                        environment.name().toLowerCase(Locale.ROOT), uniqueStemKey, true);
-    }
-
-    private static void invokCreateLevel(@NotNull NmsClasses nms, @NotNull Object console,
-                                          @NotNull Object templateStem, @NotNull Object loadingInfo,
-                                          @NotNull Object access, @NotNull Object primaryData) throws Exception {
-        nms.cMinecraftServer.getMethod("createLevel",
-                        nms.cLevelStem, nms.cWorldLoadingInfo, nms.cLevelStorageAcc, nms.cPrimaryLevelData)
-                .invoke(console, templateStem, loadingInfo, access, primaryData);
-    }
-
-    private static void tickEntityManagerIfFolia(@NotNull Class<?> cFeatureHooks,
-                                                   @NotNull World bukkitWorld) {
-        try {
-            final Method getHandleM = bukkitWorld.getClass().getMethod("getHandle");
-            final Object serverLevel = getHandleM.invoke(bukkitWorld);
-            final Class<?> cServerLevel = cls("net.minecraft.server.level.ServerLevel");
-            cFeatureHooks.getMethod("tickEntityManager", cServerLevel).invoke(null, serverLevel);
-        } catch (final NoSuchMethodException ignored) {
-            // Paper without Folia patches - tickEntityManager doesn't exist, fine.
-        } catch (final Exception | LinkageError t) {
-            java.util.logging.Logger.getLogger(FoliaNmsWorldFactory.class.getName()).log(java.util.logging.Level.WARNING,
-                    () -> "[JExMultiverse] [folia-nms] FeatureHooks.tickEntityManager skipped: " + t.getMessage());
-        }
-    }
-
-    /** Holds all NMS class references needed by registerWorld. */
-    private static final class NmsClasses {
-        final Class<?> cMinecraftServer  = cls("net.minecraft.server.MinecraftServer");
-        final Class<?> cLevelStem        = cls("net.minecraft.world.level.dimension.LevelStem");
-        final Class<?> cResourceKey      = cls("net.minecraft.resources.ResourceKey");
-        final Class<?> cIdentifier       = clsAny("net.minecraft.resources.Identifier",
-                                                    "net.minecraft.resources.ResourceLocation");
-        final Class<?> cRegistries       = cls(NMS_REGISTRIES);
-        final Class<?> cCraftServer      = cls("org.bukkit.craftbukkit.CraftServer");
-        final Class<?> cPaperWorldLoader = cls("io.papermc.paper.world.PaperWorldLoader");
-        final Class<?> cWorldLoadingInfo = cls("io.papermc.paper.world.PaperWorldLoader$WorldLoadingInfo");
-        final Class<?> cLevelDataResult  = cls("io.papermc.paper.world.PaperWorldLoader$LevelDataResult");
-        final Class<?> cLevelStorageSrc  = cls("net.minecraft.world.level.storage.LevelStorageSource");
-        final Class<?> cLevelStorageAcc  = cls("net.minecraft.world.level.storage.LevelStorageSource$LevelStorageAccess");
-        final Class<?> cPrimaryLevelData = cls("net.minecraft.world.level.storage.PrimaryLevelData");
-        final Class<?> cMain             = cls("net.minecraft.server.Main");
-        final Class<?> cFeatureHooks     = cls("io.papermc.paper.FeatureHooks");
-    }
-
-    // ─────────────────────────────────────────────────────────────────────
-    //  PrimaryLevelData helpers
-    // ─────────────────────────────────────────────────────────────────────
-
-    /**
-     * Creates fresh primary level data the way the dedicated server does.
-     *
-     * <p>Equivalent of:
-     * <pre>{@code
-     * Main.createNewWorldData(
-     *     ((DedicatedServer) server).settings,
-     *     server.worldLoaderContext,
-     *     server.worldLoaderContext.datapackDimensions().lookupOrThrow(Registries.LEVEL_STEM),
-     *     server.isDemo(),
-     *     server.options.has("bonusChest")
-     * ).cookie()
-     * }</pre>
-     */
-    private static Object createNewWorldData(@NotNull Class<?> cMain,
-                                              @NotNull Object console,
-                                              @NotNull Class<?> cMinecraftServer) throws Exception {
-        final Class<?> cRegistries = cls(NMS_REGISTRIES);
-        final Object settings = readField(console, "settings");
-        final Object context = readField(console, "worldLoaderContext");
-        final Object datapackDimensions = context.getClass().getMethod("datapackDimensions").invoke(context);
-        final Object stemRegistryKey = field(cRegistries, FIELD_LEVEL_STEM);
-        final Object stemRegistry = invokeLookupOrThrow(datapackDimensions, stemRegistryKey);
-        final boolean isDemo = (boolean) cMinecraftServer.getMethod("isDemo").invoke(console);
-
-        // Find createNewWorldData(Settings, DataLoadContext, Registry<LevelStem>, boolean, boolean)
-        Method createNewWorldDataM = null;
-        for (final Method m : cMain.getDeclaredMethods()) {
-            if (m.getName().equals("createNewWorldData") && m.getParameterCount() == 5) {
-                createNewWorldDataM = m;
-            }
-        }
-        if (createNewWorldDataM == null) {
-            throw new NmsWorldLoadException("Main.createNewWorldData(5-arg) not found");
-        }
-        makeAccessible(createNewWorldDataM);
-        final Object cookieHolder = createNewWorldDataM.invoke(null,
-                settings, context, stemRegistry, isDemo, /*bonusChest*/ false);
-        // .cookie() returns the WorldData (== PrimaryLevelData)
-        final Method cookieM = cookieHolder.getClass().getMethod("cookie");
-        return cookieM.invoke(cookieHolder);
+    /** Where a world lives in the server's registries. */
+    private record Identity(@NotNull String name, @NotNull Object stemKey, @NotNull Object dimensionKey) {
     }
 
     /**
-     * Reads primary level data from an existing level.dat tag the way the server does.
-     *
-     * <p>Equivalent of:
-     * <pre>{@code
-     * (PrimaryLevelData) LevelStorageSource.getLevelDataAndDimensions(
-     *     dataTag,
-     *     server.worldLoaderContext.dataConfiguration(),
-     *     server.worldLoaderContext.datapackDimensions().lookupOrThrow(Registries.LEVEL_STEM),
-     *     server.worldLoaderContext.datapackWorldgen()
-     * ).worldData()
-     * }</pre>
+     * Creates or opens the world and registers it. Runs on the global region thread. When it throws,
+     * the server does not know the world.
      */
-    private static Object loadExistingWorldData(@NotNull Class<?> cLevelStorageSource,
-                                                  @NotNull Object dataTag,
-                                                  @NotNull Object console,
-                                                  @NotNull Class<?> cMinecraftServer) throws Exception {
-        final Class<?> cRegistries = cls(NMS_REGISTRIES);
-        final Object context = readField(console, "worldLoaderContext");
-        final Object dataConfig = context.getClass().getMethod("dataConfiguration").invoke(context);
-        final Object datapackDimensions = context.getClass().getMethod("datapackDimensions").invoke(context);
-        final Object stemRegistryKey = field(cRegistries, FIELD_LEVEL_STEM);
-        final Object stemRegistry = invokeLookupOrThrow(datapackDimensions, stemRegistryKey);
-        final Object datapackWorldgen = context.getClass().getMethod("datapackWorldgen").invoke(context);
+    @NotNull Registered register(@NotNull WorldCreator creator) {
+        final Identity identity = identify(creator);
+        requireUnused(creator);
+        migrateApiWorld.on(null, storage, registries, identity.name(), identity.stemKey(), identity.dimensionKey());
 
-        // Find getLevelDataAndDimensions(Dynamic, DataConfiguration, Registry, HolderLookup$Provider) → 4 args
-        Method m4 = null;
-        for (final Method m : cLevelStorageSource.getDeclaredMethods()) {
-            if (m.getName().equals("getLevelDataAndDimensions") && m.getParameterCount() == 4) {
-                m4 = m;
+        Object level = null;
+        try {
+            level = buildLevel(creator, identity);
+            if (!bukkitWorlds().containsKey(worldsKey(creator))) {
+                throw new NmsWorldLoadException("the server refused '" + creator.name()
+                        + "' because another loaded world has the same UUID");
             }
-        }
-        if (m4 == null) {
-            throw new NmsWorldLoadException("LevelStorageSource.getLevelDataAndDimensions(4-arg) not found");
-        }
-        makeAccessible(m4);
-        final Object levelDataAndDimensions = m4.invoke(null, dataTag, dataConfig, stemRegistry, datapackWorldgen);
-        return levelDataAndDimensions.getClass().getMethod("worldData").invoke(levelDataAndDimensions);
-    }
-
-    // ─────────────────────────────────────────────────────────────────────
-    //  Reflection helpers
-    // ─────────────────────────────────────────────────────────────────────
-
-    private static Class<?> cls(@NotNull String name) {
-        return (Class<?>) BINDINGS.computeIfAbsent("cls:" + name, k -> {
-            try { return Class.forName(name); }
-            catch (final ClassNotFoundException ex) {
-                throw new NmsWorldLoadException("NMS class not found: " + name, ex);
+            addLevel.on(server, level);
+            final boolean needsSpawn = creator.forcedSpawnPosition() == null
+                    && !(boolean) isInitialized.on(levelData.of(level));
+            initWorld.on(server, level, needsSpawn ? withProvisionalSpawn(creator) : creator);
+            if (needsSpawn) {
+                setInitialized.on(levelData.of(level), false);
             }
-        });
-    }
-
-    private static Class<?> clsAny(@NotNull String... candidates) {
-        for (final String name : candidates) {
-            try { return Class.forName(name); }
-            catch (final ClassNotFoundException ignored) { /* try next */ }
-        }
-        throw new NmsWorldLoadException("None of these NMS classes resolved: " + String.join(", ", candidates));
-    }
-
-    private static Object field(@NotNull Class<?> owner, @NotNull String fieldName) {
-        return BINDINGS.computeIfAbsent("sfield:" + owner.getName() + "#" + fieldName, k -> {
-            try {
-                final Field f = owner.getDeclaredField(fieldName);
-                makeAccessible(f);
-                return f.get(null);
-            } catch (final ReflectiveOperationException ex) {
-                throw new NmsWorldLoadException("NMS static field missing: " + owner.getSimpleName()
-                        + "#" + fieldName, ex);
-            }
-        });
-    }
-
-    private static Object readField(@NotNull Object instance, @NotNull String fieldName) throws Exception {
-        Class<?> c = instance.getClass();
-        while (c != null) {
-            try {
-                final Field f = c.getDeclaredField(fieldName);
-                makeAccessible(f);
-                return f.get(instance);
-            } catch (final NoSuchFieldException ignored) {
-                c = c.getSuperclass();
-            }
-        }
-        throw new NmsWorldLoadException("Field not found on " + instance.getClass() + ": " + fieldName);
-    }
-
-    /** Only calls {@code setAccessible(true)} when the member is not public; NMS reflection needs non-public members. */
-    private static void makeAccessible(@NotNull java.lang.reflect.AccessibleObject member) {
-        if (!java.lang.reflect.Modifier.isPublic(((java.lang.reflect.Member) member).getModifiers())) {
-            member.setAccessible(true);
+            setSpawnSettings.on(level, true);
+            prepareLevel.on(server, level);
+            return new Registered(level, (World) getWorld.on(level), needsSpawn);
+        } catch (final RuntimeException | LinkageError ex) {
+            forget(creator, level);
+            throw ex;
         }
     }
 
     /**
-     * Looks up a value in a {@code Registry} by {@code ResourceKey}. Tries
-     * the standard {@code getValue(ResourceKey)} first, then falls back to
-     * walking declared methods looking for a single-arg method whose
-     * parameter type is assignable from {@code ResourceKey} - this catches
-     * Paper-internal renames (e.g. {@code getValueOrThrow}, {@code get},
-     * {@code getOrThrow}) and erasure quirks where {@code getMethod} can't
-     * resolve the generic-parameter override.
+     * Runs the server's spawn search for a new world. Loads chunks and waits for them, so it must run
+     * off the tick threads. When it throws, the world has its provisional spawn again.
      */
-    private static Object registryLookup(@NotNull Object registry,
-                                          @NotNull Object resourceKey,
-                                          @NotNull Class<?> cResourceKey) throws Exception {
-        // Fast path
+    void findSpawn(@NotNull Object level) {
+        final Object options = genOptions.on(levelGenSettings.of(level));
+        final Object data = levelData.of(level);
+        final Object provisional = getRespawnData.on(data);
         try {
-            return registry.getClass().getMethod("getValue", cResourceKey).invoke(registry, resourceKey);
-        } catch (final NoSuchMethodException ignored) {
-            // No public getValue(ResourceKey) - fall through to the name-based search.
+            setInitialSpawn.on(null, level, data, bonusChest.on(options),
+                    isDebugWorld.on(getWorldData.on(server)), loadListener.of(level));
+            setInitialized.on(data, true);
+        } catch (final RuntimeException ex) {
+            setSpawn.on(data, provisional);
+            throw ex;
         }
-
-        // Try common alternatives by name, walking supertypes then interfaces.
-        for (final String candidateName : new String[]{ "getValue", "getOrThrow", "get", "getValueOrThrow" }) {
-            final Method getter = findGetter(registry.getClass(), candidateName, cResourceKey);
-            if (getter != null) {
-                return invokeGetter(getter, registry, resourceKey);
-            }
-        }
-        throw new NmsWorldLoadException("No suitable get-by-ResourceKey method found on "
-                + registry.getClass().getName());
     }
 
-    /**
-     * Finds a single-arg getter named {@code candidateName} whose parameter is
-     * assignable from {@code cResourceKey}, searching the class hierarchy first
-     * then the implemented interfaces. Returns {@code null} if none match.
-     */
-    private static Method findGetter(@NotNull Class<?> registryClass,
-                                     @NotNull String candidateName,
-                                     @NotNull Class<?> cResourceKey) {
-        Class<?> c = registryClass;
-        while (c != null) {
-            final Method m = matchGetter(c.getDeclaredMethods(), candidateName, cResourceKey);
-            if (m != null) {
-                return m;
-            }
-            c = c.getSuperclass();
-        }
-        for (final Class<?> i : registryClass.getInterfaces()) {
-            final Method m = matchGetter(i.getMethods(), candidateName, cResourceKey);
-            if (m != null) {
-                return m;
-            }
-        }
-        return null;
+    private @NotNull Identity identify(@NotNull WorldCreator creator) {
+        final Object stemKey = read(tStem, switch (creator.environment()) {
+            case NORMAL -> "OVERWORLD";
+            case NETHER -> "NETHER";
+            case THE_END -> "END";
+            case CUSTOM -> throw new NmsWorldLoadException("environment CUSTOM cannot be created at runtime");
+        }).of(null);
+        return new Identity(creator.name(), stemKey,
+                toResourceKey.on(null, dimensionRegistry.of(null), creator.key()));
     }
 
-    /** First {@code methods} entry matching name + ResourceKey-assignable single param, made accessible. */
-    private static Method matchGetter(@NotNull Method[] methods,
-                                      @NotNull String candidateName,
-                                      @NotNull Class<?> cResourceKey) {
-        for (final Method m : methods) {
-            if (!m.getName().equals(candidateName) || m.getParameterCount() != 1) {
-                continue;
-            }
-            if (m.getParameterTypes()[0].isAssignableFrom(cResourceKey)) {
-                makeAccessible(m);
-                return m;
-            }
+    private static void requireUnused(@NotNull WorldCreator creator) {
+        if (Bukkit.getWorld(creator.name()) != null || Bukkit.getWorld(creator.key()) != null) {
+            throw new NmsWorldLoadException("a world with the name '" + creator.name() + "' or the key '"
+                    + creator.key() + "' is already loaded");
         }
-        return null;
     }
 
-    /** Invokes {@code getter}, unwrapping an {@link java.util.Optional} result to its value or {@code null}. */
-    private static Object invokeGetter(@NotNull Method getter,
-                                       @NotNull Object registry,
-                                       @NotNull Object resourceKey) throws Exception {
-        final Object result = getter.invoke(registry, resourceKey);
-        if (result instanceof java.util.Optional<?> opt) {
-            return opt.orElse(null);
-        }
-        return result;
+    private @NotNull Object buildLevel(@NotNull WorldCreator creator, @NotNull Identity identity) {
+        final Object loaded = loadWorldData.on(null, server, identity.dimensionKey(), identity.name());
+        final Object genSettings = readOrCreateGenSettings(creator, identity, loaded);
+        final Object options = genOptions.on(genSettings);
+        final Object dimensions = genDimensions.on(genSettings);
+        final long seed = (long) optionsSeed.on(options);
+        final Object stem = resolveStem(dimensions, identity);
+
+        final ChunkGenerator generator = creator.generator();
+        final BiomeProvider biomes = resolveBiomes(creator, generator, stem, loaded, seed);
+
+        final Object savedData = newSavedDataStorage.with(
+                ((Path) dimensionPath.on(storage, identity.dimensionKey()))
+                        .resolve((String) resourceId.on(dataFolder.of(null))),
+                getFixerUpper.on(server), registries);
+        storeSavedData.on(savedData, genSettingsType.of(null), newGenSettings.with(options, dimensions));
+
+        return newLevel.with(server, backgroundExecutor.on(null), storage, genSettings, identity.dimensionKey(),
+                stem, isDebugWorld.on(getWorldData.on(server)), obfuscateSeed.on(null, seed),
+                creator.environment() == World.Environment.NORMAL ? customSpawners(savedData) : List.of(),
+                true, identity.stemKey(), creator.environment(), generator, biomes, savedData, loaded);
     }
 
-    /** Calls {@code RegistryAccess#lookupOrThrow(ResourceKey<Registry<X>>)}, found by name and arity. */
-    private static Object invokeLookupOrThrow(@NotNull Object registryAccess,
-                                                @NotNull Object registryKey) throws Exception {
-        for (final Method m : registryAccess.getClass().getMethods()) {
-            if (m.getName().equals("lookupOrThrow") && m.getParameterCount() == 1) {
-                return m.invoke(registryAccess, registryKey);
-            }
+    /** Seed and dimensions from the world's own files, or new ones from the creator for a new world. */
+    private @NotNull Object readOrCreateGenSettings(@NotNull WorldCreator creator, @NotNull Identity identity,
+                                                    @NotNull Object loaded) {
+        final Object existing = ((Optional<?>) dataResult.on(readSavedData.on(null, storage,
+                identity.dimensionKey(), registries, genSettingsType.of(null)))).orElse(null);
+        if (existing != null) {
+            return existing;
         }
-        throw new NmsWorldLoadException("lookupOrThrow(1-arg) not found on "
-                + registryAccess.getClass().getName());
+        final Object spec = newDimensionSpec.with(new JsonObject(),
+                creator.type().name().toLowerCase(Locale.ROOT));
+        setHardcore.on(loadedOverrides.on(loaded), creator.hardcore());
+        return newGenSettings.with(
+                newOptions.with(creator.seed(), creator.generateStructures(), creator.bonusChest()),
+                buildDimensions.on(spec, registries));
     }
 
-    /** Build a Mojang {@code Identifier} / {@code ResourceLocation}. */
-    private static Object newIdentifier(@NotNull Class<?> cIdentifier,
-                                          @NotNull String namespace,
-                                          @NotNull String path) throws Exception {
-        // Try static factories first, fall back to ctor
-        try {
-            return cIdentifier.getMethod("fromNamespaceAndPath", String.class, String.class)
-                    .invoke(null, namespace, path);
-        } catch (final NoSuchMethodException ignored) {
-            try {
-                return cIdentifier.getConstructor(String.class, String.class)
-                        .newInstance(namespace, path);
-            } catch (final NoSuchMethodException ignored2) {
-                return cIdentifier.getMethod("tryBuild", String.class, String.class)
-                        .invoke(null, namespace, path);
-            }
+    private @NotNull Object resolveStem(@NotNull Object dimensions, @NotNull Identity identity) {
+        final Object own = ((Optional<?>) stemOf.on(dimensions, identity.stemKey())).orElse(null);
+        final Object stem = own != null
+                ? own
+                : registryValue.on(lookupRegistry.on(registries, stemRegistry.of(null)), identity.stemKey());
+        if (stem == null) {
+            throw new NmsWorldLoadException("no level stem " + identity.stemKey() + " for '" + identity.name() + "'");
         }
+        return stem;
+    }
+
+    private @Nullable BiomeProvider resolveBiomes(@NotNull WorldCreator creator, @Nullable ChunkGenerator generator,
+                                                  @NotNull Object stem, @NotNull Object loaded, long seed) {
+        final BiomeProvider configured = creator.biomeProvider() != null
+                ? creator.biomeProvider()
+                : (BiomeProvider) getBiomeProvider.on(craftServer, creator.name());
+        if (configured != null || generator == null) {
+            return configured;
+        }
+        return generator.getDefaultBiomeProvider((WorldInfo) newWorldInfo.with(
+                loadedName.on(loaded), creator.key(), seed, enabledFeatures.on(getWorldData.on(server)),
+                creator.environment(), holderValue.on(stemType.on(stem)), stemGenerator.on(stem), registries,
+                loadedUuid.on(loaded)));
+    }
+
+    private @NotNull List<Object> customSpawners(@NotNull Object savedData) {
+        return List.of(newPhantomSpawner.with(), newPatrolSpawner.with(), newCatSpawner.with(),
+                newVillageSiege.with(), newTraderSpawner.with(savedData));
+    }
+
+    private static @NotNull WorldCreator withProvisionalSpawn(@NotNull WorldCreator creator) {
+        return new WorldCreator(creator.name())
+                .forcedSpawnPosition(RuntimeWorldLoader.PROVISIONAL_SPAWN, 0, 0);
+    }
+
+    private void forget(@NotNull WorldCreator creator, @Nullable Object level) {
+        bukkitWorlds().remove(worldsKey(creator));
+        if (level != null) {
+            removeLevel.on(server, level);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private @NotNull Map<String, World> bukkitWorlds() {
+        return (Map<String, World>) bukkitWorlds.of(craftServer);
+    }
+
+    private static @NotNull String worldsKey(@NotNull WorldCreator creator) {
+        return creator.name().toLowerCase(Locale.ROOT);
     }
 }

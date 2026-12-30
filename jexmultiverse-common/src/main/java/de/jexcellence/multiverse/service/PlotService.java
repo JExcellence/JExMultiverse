@@ -15,6 +15,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.OfflinePlayer;
+import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
@@ -34,6 +35,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.function.Consumer;
 
 /**
  * Plot management service. Handles claim, unclaim, member management, and
@@ -421,11 +423,23 @@ public class PlotService {
                 if (p.getId() != plot.getId()) mergedIds.add(p.getId());
             }
         }
-        PlatformScheduler.of(plugin).runSync(() ->
-                PlotWallOps.applyWalls(bukkit, plot, plotSize, roadWidth, config, material,
+        paint(bukkit, plot, edits ->
+                PlotWallOps.applyWalls(edits, plot, plotSize, roadWidth, config, material,
                         new PlotWallOps.MergeNeighbours(
                                 mergedIds,
                                 coords -> getPlot(plot.getWorldName(), coords[0], coords[1]).orElse(null))));
+    }
+
+    /** Places the blocks a plot change needs, on the next tick. */
+    private void paint(@NotNull World world, @NotNull Plot plot, @NotNull Consumer<BlockEdits> change) {
+        PlatformScheduler.of(plugin).runSync(() -> {
+            var edits = new BlockEdits();
+            change.accept(edits);
+            edits.apply(world).exceptionally(ex -> {
+                logger.error("Failed to place the blocks of plot {}", coordOf(plot), ex);
+                return null;
+            });
+        });
     }
 
     /**
@@ -700,8 +714,8 @@ public class PlotService {
         if (bukkitWorld == null || mvWorld == null) return;
         int plotSize = worldFactory.effectivePlotSize(mvWorld);
         int roadWidth = worldFactory.effectiveRoadWidth(mvWorld);
-        PlatformScheduler.of(plugin).runSync(() ->
-                PlotMergeOps.applyMerge(bukkitWorld, plot, neighbor, plotSize, roadWidth,
+        paint(bukkitWorld, plot, edits ->
+                PlotMergeOps.applyMerge(edits, plot, neighbor, plotSize, roadWidth,
                         worldFactory.plotConfig()));
     }
 
@@ -759,9 +773,9 @@ public class PlotService {
         if (bukkitWorld == null || mvWorld == null) return;
         int plotSize = worldFactory.effectivePlotSize(mvWorld);
         int roadWidth = worldFactory.effectiveRoadWidth(mvWorld);
-        PlatformScheduler.of(plugin).runSync(() -> {
+        paint(bukkitWorld, plot, edits -> {
             for (var other : others) {
-                PlotMergeOps.applyUnmerge(bukkitWorld, plot, other,
+                PlotMergeOps.applyUnmerge(edits, plot, other,
                         plotSize, roadWidth, worldFactory.plotConfig(),
                         effectiveClaimedWall(other));
             }

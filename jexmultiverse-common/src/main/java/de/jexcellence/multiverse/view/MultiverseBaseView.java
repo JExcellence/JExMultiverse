@@ -1,16 +1,21 @@
 package de.jexcellence.multiverse.view;
 
+import de.jexcellence.jexplatform.scheduler.PlatformScheduler;
 import de.jexcellence.jexplatform.view.BaseView;
 import me.devnatan.inventoryframework.context.Context;
 import me.devnatan.inventoryframework.context.RenderContext;
 import me.devnatan.inventoryframework.context.SlotClickContext;
+import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /**
  * Base for every JExMultiverse chest view (6 rows): fills the background, places close at 45 and, for child
@@ -105,6 +110,29 @@ public abstract class MultiverseBaseView extends BaseView {
     protected static int requestedPage(@NotNull Context context) {
         return context.getInitialData() instanceof Map<?, ?> map && map.get(DATA_PAGE) instanceof Integer page
                 ? page : 0;
+    }
+
+    /**
+     * Changes the settings of a live world, then answers on the viewer's thread. Both happen at once on
+     * Paper. Folia allows the change on the global region only. A change that throws there is logged and gets
+     * no answer.
+     *
+     * @param plugin the plugin that schedules
+     * @param viewer the player to answer
+     * @param change makes the change and returns what the answer needs
+     * @param answer runs after a change that worked
+     */
+    protected static <T> void changeWorld(@NotNull JavaPlugin plugin, @NotNull Player viewer,
+                                          @NotNull Supplier<T> change, @NotNull Consumer<T> answer) {
+        if (Bukkit.isGlobalTickThread()) {
+            answer.accept(change.get());
+            return;
+        }
+        var scheduler = PlatformScheduler.of(plugin);
+        scheduler.runSync(() -> {
+            T result = change.get();
+            scheduler.runAtEntity(viewer, () -> answer.accept(result));
+        });
     }
 
     /**

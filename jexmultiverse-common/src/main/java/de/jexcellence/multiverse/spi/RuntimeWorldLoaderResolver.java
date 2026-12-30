@@ -15,10 +15,9 @@ import java.util.ServiceLoader;
  * {@code META-INF/services/de.jexcellence.multiverse.spi.RuntimeWorldLoader}
  * descriptor pointing at its implementation; when the shaded plugin JAR
  * includes that module, this resolver returns the implementation and
- * runtime world loading becomes available. When no implementation is
- * present (e.g. Paper-only build), the resolver returns
- * {@link Optional#empty()} and the caller falls back to the "pending
- * restart" path.
+ * worlds can be opened on Folia. When no implementation is present
+ * (e.g. Paper-only build), the resolver returns {@link Optional#empty()}
+ * and opening a world on Folia fails with a message.
  *
  * @author JExcellence
  * @since 3.5.0
@@ -53,13 +52,13 @@ public final class RuntimeWorldLoaderResolver {
             if (logger != null) {
                 loader.ifPresentOrElse(
                         impl -> logger.debug("[worlds] runtime loader backend: {}", impl.backendId()),
-                        () -> logger.debug("[worlds] no runtime loader backend on classpath - restart-only mode"));
+                        () -> logger.debug("[worlds] no runtime loader backend on classpath - worlds cannot be opened on Folia"));
             }
             return loader;
         } catch (final Exception | ServiceConfigurationError | LinkageError ex) {
             // ServiceLoader can throw ServiceConfigurationError on malformed
-            // descriptors or class-init failures. We swallow + log; a
-            // missing backend is not a fatal error.
+            // descriptors or class-init failures. The caller reports the
+            // missing backend for the world it wanted to open.
             if (logger != null) {
                 logger.warn("[worlds] runtime loader discovery failed: {}", ex.getMessage());
             }
