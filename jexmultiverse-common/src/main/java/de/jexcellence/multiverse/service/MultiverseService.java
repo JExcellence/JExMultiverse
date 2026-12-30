@@ -323,13 +323,13 @@ public class MultiverseService implements MultiverseProvider {
     private void openAndPersist(@NotNull CreationSpec spec,
                                 @NotNull CompletableFuture<Optional<MVWorld>> future) {
         worldFactory.createBukkitWorld(spec.name(), spec.environment(), spec.type(),
-                spec.effectivePlotSize(), spec.effectiveRoadWidth(), spec.effectiveSchematic()).thenAccept(opened -> {
+                spec.effectivePlotSize(), spec.effectiveRoadWidth(), spec.effectiveSchematic()).thenCompose(opened -> {
                     if (opened.isEmpty()) {
                         future.complete(Optional.empty());
-                        return;
+                        return CompletableFuture.<Void>completedFuture(null);
                     }
                     var spawn = worldFactory.getDefaultSpawnForType(opened.get(), spec.type());
-                    pasteSchematicAtSpawn(opened.get(), spawn, spec.pasteSchematic())
+                    return pasteSchematicAtSpawn(opened.get(), spawn, spec.pasteSchematic())
                             .thenRun(() -> persistCreated(spec, spawn, future));
                 }).exceptionally(ex -> {
                     future.completeExceptionally(ex);
