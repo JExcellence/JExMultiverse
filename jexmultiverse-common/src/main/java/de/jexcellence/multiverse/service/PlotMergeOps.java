@@ -4,7 +4,6 @@ import de.jexcellence.multiverse.config.PlotWorldConfig;
 import de.jexcellence.multiverse.database.entity.Plot;
 import de.jexcellence.multiverse.generator.plot.PlotLayer;
 import org.bukkit.Material;
-import org.bukkit.World;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
@@ -17,9 +16,8 @@ import java.util.List;
  * each other. Unmerge restores the road surface (stone + road-material cap)
  * and re-places the wall stripes.
  *
- * <p>All block writes use {@code setType(material, false)} to skip physics -
- * we don't want lighting / fluid updates triggering cascades during a
- * potentially-large fill.
+ * <p>The changes go into {@link BlockEdits}, which skips physics - we don't want
+ * lighting / fluid updates triggering cascades during a potentially-large fill.
  *
  * @author JExcellence
  * @since 3.2.0
@@ -46,11 +44,11 @@ public final class PlotMergeOps {
      * slice with plot terrain AND clears the entire wall layer above the
      * slice - covers both walls (now on road-edge columns) in one pass.
      */
-    public static void applyMerge(@NotNull World world, @NotNull Plot a, @NotNull Plot b,
+    public static void applyMerge(@NotNull BlockEdits edits, @NotNull Plot a, @NotNull Plot b,
                                    int plotSize, int roadWidth, @NotNull PlotWorldConfig config) {
         if (!areAdjacent(a, b)) return;
         var slice = roadSlice(a, b, plotSize, roadWidth);
-        fillPlotTerrain(world, slice, config.plotHeight(), config.wallHeight(), config.layers());
+        fillPlotTerrain(edits, slice, config.plotHeight(), config.wallHeight(), config.layers());
     }
 
     /**
@@ -58,14 +56,14 @@ public final class PlotMergeOps {
      * stripes on the slice's outer columns (the cells immediately adjacent
      * to each plot).
      */
-    public static void applyUnmerge(@NotNull World world, @NotNull Plot a, @NotNull Plot b,
+    public static void applyUnmerge(@NotNull BlockEdits edits, @NotNull Plot a, @NotNull Plot b,
                                      int plotSize, int roadWidth,
                                      @NotNull PlotWorldConfig config,
                                      @NotNull Material claimedWallMaterial) {
         if (!areAdjacent(a, b)) return;
         var slice = roadSlice(a, b, plotSize, roadWidth);
-        restoreRoad(world, slice, config.plotHeight(), config.roadMaterial());
-        restoreSliceEdgeWalls(world, slice, config.plotHeight(), config.wallHeight(),
+        restoreRoad(edits, slice, config.plotHeight(), config.roadMaterial());
+        restoreSliceEdgeWalls(edits, slice, config.plotHeight(), config.wallHeight(),
                 claimedWallMaterial, a.getGridX() == b.getGridX());
     }
 
@@ -100,7 +98,7 @@ public final class PlotMergeOps {
 
     // ── Block writes ────────────────────────────────────────────────────────────
 
-    private static void fillPlotTerrain(@NotNull World world, @NotNull RoadSlice slice,
+    private static void fillPlotTerrain(@NotNull BlockEdits edits, @NotNull RoadSlice slice,
                                          int plotHeight, int wallHeight,
                                          @NotNull List<PlotLayer> layers) {
         for (int x = slice.minX(); x <= slice.maxX(); x++) {
@@ -108,13 +106,13 @@ public final class PlotMergeOps {
                 // Clear the road material at plotHeight AND any walls that
                 // sat on the slice's edge columns above it.
                 for (int dy = 0; dy <= wallHeight; dy++) {
-                    world.getBlockAt(x, plotHeight + dy, z).setType(Material.AIR, false);
+                    edits.set(x, plotHeight + dy, z, Material.AIR);
                 }
                 for (var layer : layers) {
                     int y0 = Math.max(layer.minY(), 1);
                     int y1 = Math.min(layer.maxY(), plotHeight);
                     for (int y = y0; y <= y1; y++) {
-                        world.getBlockAt(x, y, z).setType(layer.material(), false);
+                        edits.set(x, y, z, layer.material());
                     }
                 }
             }
@@ -126,7 +124,7 @@ public final class PlotMergeOps {
      * columns adjacent to each plot. Replaces the old plot-edge-column logic
      * now that walls live on road-edge columns.
      */
-    private static void restoreSliceEdgeWalls(@NotNull World world, @NotNull RoadSlice slice,
+    private static void restoreSliceEdgeWalls(@NotNull BlockEdits edits, @NotNull RoadSlice slice,
                                                 int plotHeight, int wallHeight,
                                                 @NotNull Material material,
                                                 boolean sliceIsNorthSouth) {
@@ -135,29 +133,29 @@ public final class PlotMergeOps {
             // Slice runs along Z axis; its outer Z columns are the walls.
             for (int x = slice.minX(); x <= slice.maxX(); x++) {
                 for (int dy = 1; dy <= wallHeight; dy++) {
-                    world.getBlockAt(x, plotHeight + dy, slice.minZ()).setType(material, false);
-                    world.getBlockAt(x, plotHeight + dy, slice.maxZ()).setType(material, false);
+                    edits.set(x, plotHeight + dy, slice.minZ(), material);
+                    edits.set(x, plotHeight + dy, slice.maxZ(), material);
                 }
             }
         } else {
             // Slice runs along X axis; its outer X columns are the walls.
             for (int z = slice.minZ(); z <= slice.maxZ(); z++) {
                 for (int dy = 1; dy <= wallHeight; dy++) {
-                    world.getBlockAt(slice.minX(), plotHeight + dy, z).setType(material, false);
-                    world.getBlockAt(slice.maxX(), plotHeight + dy, z).setType(material, false);
+                    edits.set(slice.minX(), plotHeight + dy, z, material);
+                    edits.set(slice.maxX(), plotHeight + dy, z, material);
                 }
             }
         }
     }
 
-    private static void restoreRoad(@NotNull World world, @NotNull RoadSlice slice,
+    private static void restoreRoad(@NotNull BlockEdits edits, @NotNull RoadSlice slice,
                                      int plotHeight, @NotNull Material roadMaterial) {
         for (int x = slice.minX(); x <= slice.maxX(); x++) {
             for (int z = slice.minZ(); z <= slice.maxZ(); z++) {
                 for (int y = 1; y < plotHeight; y++) {
-                    world.getBlockAt(x, y, z).setType(Material.STONE, false);
+                    edits.set(x, y, z, Material.STONE);
                 }
-                world.getBlockAt(x, plotHeight, z).setType(roadMaterial, false);
+                edits.set(x, plotHeight, z, roadMaterial);
             }
         }
     }

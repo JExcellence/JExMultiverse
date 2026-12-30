@@ -3,7 +3,6 @@ package de.jexcellence.multiverse.service;
 import de.jexcellence.multiverse.config.PlotWorldConfig;
 import de.jexcellence.multiverse.database.entity.Plot;
 import org.bukkit.Material;
-import org.bukkit.World;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.Set;
@@ -37,7 +36,7 @@ public final class PlotWallOps {
      * plotHeight + wallHeight}. Edge cells whose adjacent grid cell belongs
      * to {@code merge} are skipped.
      */
-    public static void applyWalls(@NotNull World world,
+    public static void applyWalls(@NotNull BlockEdits edits,
                                    @NotNull Plot plot,
                                    int plotSize, int roadWidth,
                                    @NotNull PlotWorldConfig config,
@@ -61,16 +60,16 @@ public final class PlotWallOps {
         // walls from both axes.
 
         if (!neighbourMerged(merge, plot.getGridX(), plot.getGridZ() - 1)) {
-            stripeX(world, x0, x0 + plotSize - 1, z0 - 1, plotHeight, wallHeight, material);
+            stripeX(edits, x0, x0 + plotSize - 1, z0 - 1, plotHeight, wallHeight, material);
         }
         if (!neighbourMerged(merge, plot.getGridX(), plot.getGridZ() + 1)) {
-            stripeX(world, x0, x0 + plotSize - 1, z0 + plotSize, plotHeight, wallHeight, material);
+            stripeX(edits, x0, x0 + plotSize - 1, z0 + plotSize, plotHeight, wallHeight, material);
         }
         if (!neighbourMerged(merge, plot.getGridX() - 1, plot.getGridZ())) {
-            stripeZ(world, x0 - 1, z0, z0 + plotSize - 1, plotHeight, wallHeight, material);
+            stripeZ(edits, x0 - 1, z0, z0 + plotSize - 1, plotHeight, wallHeight, material);
         }
         if (!neighbourMerged(merge, plot.getGridX() + 1, plot.getGridZ())) {
-            stripeZ(world, x0 + plotSize, z0, z0 + plotSize - 1, plotHeight, wallHeight, material);
+            stripeZ(edits, x0 + plotSize, z0, z0 + plotSize - 1, plotHeight, wallHeight, material);
         }
     }
 
@@ -79,20 +78,20 @@ public final class PlotWallOps {
         return neighbour != null && merge.ids().contains(neighbour.getId());
     }
 
-    private static void stripeX(@NotNull World world, int minX, int maxX, int z,
+    private static void stripeX(@NotNull BlockEdits edits, int minX, int maxX, int z,
                                  int plotHeight, int wallHeight, @NotNull Material material) {
         for (int x = minX; x <= maxX; x++) {
             for (int dy = 1; dy <= wallHeight; dy++) {
-                world.getBlockAt(x, plotHeight + dy, z).setType(material, false);
+                edits.set(x, plotHeight + dy, z, material);
             }
         }
     }
 
-    private static void stripeZ(@NotNull World world, int x, int minZ, int maxZ,
+    private static void stripeZ(@NotNull BlockEdits edits, int x, int minZ, int maxZ,
                                  int plotHeight, int wallHeight, @NotNull Material material) {
         for (int z = minZ; z <= maxZ; z++) {
             for (int dy = 1; dy <= wallHeight; dy++) {
-                world.getBlockAt(x, plotHeight + dy, z).setType(material, false);
+                edits.set(x, plotHeight + dy, z, material);
             }
         }
     }
