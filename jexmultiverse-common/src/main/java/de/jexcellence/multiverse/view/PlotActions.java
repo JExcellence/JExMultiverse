@@ -69,7 +69,7 @@ public record PlotActions(@NotNull JavaPlugin plugin, @NotNull PlotService plots
                     .with("world_name", plot.getWorldName()).send(player);
             return;
         }
-        PlatformScheduler.of(plugin).runSync(() -> {
+        PlatformScheduler.of(plugin).runAtEntity(player, () -> {
             player.teleportAsync(home);
             MultiverseCards.msg("plot.teleported").prefix()
                     .with(GRID_X, String.valueOf(plot.getGridX()))
@@ -108,7 +108,7 @@ public record PlotActions(@NotNull JavaPlugin plugin, @NotNull PlotService plots
         if (!allowed(player, plot)) {
             return;
         }
-        plots.unclaim(plot).thenAccept(ok -> PlatformScheduler.of(plugin).runSync(() ->
+        plots.unclaim(plot).thenAccept(ok -> PlatformScheduler.of(plugin).runAtEntity(player, () ->
                 MultiverseCards.msg(Boolean.TRUE.equals(ok) ? "plot.unclaimed" : "plot.error.unclaim_failed")
                         .prefix()
                         .with(GRID_X, String.valueOf(plot.getGridX()))

@@ -146,7 +146,7 @@ public class MultiverseEditorView extends MultiverseBaseView {
                 .filter(other -> !other.getIdentifier().equals(world.getIdentifier()))
                 .findFirst();
         service.setGlobalSpawn(world.getIdentifier()).thenAccept(success ->
-                PlatformScheduler.of(pluginState.get(click)).runSync(() -> {
+                PlatformScheduler.of(pluginState.get(click)).runAtEntity(p, () -> {
                     if (Boolean.TRUE.equals(success)) {
                         world.setGlobalizedSpawn(true);
                         previous.ifPresentOrElse(
@@ -272,7 +272,7 @@ public class MultiverseEditorView extends MultiverseBaseView {
         Player p = click.getPlayer();
         JavaPlugin plugin = pluginState.get(click);
         service.updateWorld(world).thenAccept(saved ->
-                PlatformScheduler.of(plugin).runSync(() ->
+                PlatformScheduler.of(plugin).runAtEntity(p, () ->
                         MultiverseCards.msg(MSG + "save.success").prefix()
                                 .with(KEY_WORLD_NAME, saved.getIdentifier())
                                 .send(p))
@@ -282,7 +282,7 @@ public class MultiverseEditorView extends MultiverseBaseView {
             Throwable rootCause = ex.getCause() != null ? ex.getCause() : ex;
             String detail = rootCause.getMessage() != null ? ": " + rootCause.getMessage() : "";
             String error = rootCause.getClass().getSimpleName() + detail;
-            PlatformScheduler.of(plugin).runSync(() ->
+            PlatformScheduler.of(plugin).runAtEntity(p, () ->
                     MultiverseCards.msg(MSG + "save.failed").prefix()
                             .with(KEY_WORLD_NAME, worldIdentifier)
                             .with("error", error)
