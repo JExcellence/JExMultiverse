@@ -69,7 +69,7 @@ public record PlotActions(@NotNull JavaPlugin plugin, @NotNull PlotService plots
                     .with("world_name", plot.getWorldName()).send(player);
             return;
         }
-        PlatformScheduler.of(plugin).runSync(() -> {
+        PlatformScheduler.of(plugin).runAtEntity(player, () -> {
             player.teleportAsync(home);
             MultiverseCards.msg("plot.teleported").prefix()
                     .with(GRID_X, String.valueOf(plot.getGridX()))
@@ -108,7 +108,7 @@ public record PlotActions(@NotNull JavaPlugin plugin, @NotNull PlotService plots
         if (!allowed(player, plot)) {
             return;
         }
-        plots.unclaim(plot).thenAccept(ok -> PlatformScheduler.of(plugin).runSync(() ->
+        plots.unclaim(plot).thenAccept(ok -> PlatformScheduler.of(plugin).runAtEntity(player, () ->
                 MultiverseCards.msg(Boolean.TRUE.equals(ok) ? "plot.unclaimed" : "plot.error.unclaim_failed")
                         .prefix()
                         .with(GRID_X, String.valueOf(plot.getGridX()))
@@ -117,7 +117,7 @@ public record PlotActions(@NotNull JavaPlugin plugin, @NotNull PlotService plots
     }
 
     /**
-     * Sets a flag, reports the result and runs {@code after} on the main thread when it was saved.
+     * Sets a flag, reports the result and runs {@code after} on the player's thread when it was saved.
      *
      * @param player the player who asked
      * @param plot   the plot
@@ -130,7 +130,7 @@ public record PlotActions(@NotNull JavaPlugin plugin, @NotNull PlotService plots
         if (!allowed(player, plot)) {
             return;
         }
-        plots.setFlag(plot, flag, value).thenAccept(ok -> PlatformScheduler.of(plugin).runSync(() -> {
+        plots.setFlag(plot, flag, value).thenAccept(ok -> PlatformScheduler.of(plugin).runAtEntity(player, () -> {
             boolean saved = Boolean.TRUE.equals(ok);
             MultiverseCards.msg(saved ? "plot.flag_set" : "plot.error.flag_failed").prefix()
                     .with("flag", MultiverseCards.flagName(player, flag.key()))
@@ -143,7 +143,7 @@ public record PlotActions(@NotNull JavaPlugin plugin, @NotNull PlotService plots
     }
 
     /**
-     * Removes a member's role, reports the result and runs {@code after} on the main thread.
+     * Removes a member's role, reports the result and runs {@code after} on the player's thread.
      *
      * @param player the player who asked
      * @param plot   the plot
@@ -155,7 +155,7 @@ public record PlotActions(@NotNull JavaPlugin plugin, @NotNull PlotService plots
         if (!allowed(player, plot)) {
             return;
         }
-        plots.removeMember(plot, member.uuid()).thenAccept(ok -> PlatformScheduler.of(plugin).runSync(() -> {
+        plots.removeMember(plot, member.uuid()).thenAccept(ok -> PlatformScheduler.of(plugin).runAtEntity(player, () -> {
             String key;
             if (!Boolean.TRUE.equals(ok)) {
                 key = "plot.error.member_failed";

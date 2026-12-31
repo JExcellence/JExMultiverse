@@ -2,6 +2,8 @@ package de.jexcellence.multiverse.factory;
 
 import de.jexcellence.jexplatform.logging.JExLogger;
 import de.jexcellence.jexplatform.scheduler.PlatformScheduler;
+import de.jexcellence.jexplatform.server.ServerDetector;
+import de.jexcellence.jexplatform.server.ServerType;
 import de.jexcellence.multiverse.api.MVWorldType;
 import de.jexcellence.multiverse.config.PlotWorldConfig;
 import de.jexcellence.multiverse.database.entity.MVWorld;
@@ -14,12 +16,16 @@ import de.jexcellence.multiverse.event.EventDispatch;
 import de.jexcellence.multiverse.generator.plot.PlotChunkGenerator;
 import de.jexcellence.multiverse.generator.void_world.VoidChunkGenerator;
 import de.jexcellence.multiverse.service.SchematicService;
+import de.jexcellence.multiverse.spi.RuntimeWorldLoader;
+import de.jexcellence.multiverse.spi.RuntimeWorldLoaderResolver;
+import io.papermc.paper.math.Position;
 import org.bukkit.Bukkit;
 import org.bukkit.Difficulty;
 import org.bukkit.GameRule;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.WorldCreator;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.generator.ChunkGenerator;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
@@ -28,8 +34,10 @@ import org.jetbrains.annotations.Nullable;
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.FileVisitOption;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
@@ -40,13 +48,17 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Factory responsible for creating, loading, caching, unloading, and deleting
@@ -63,6 +75,9 @@ public class WorldFactory {
     private final MVWorldRepository repository;
     private final JExLogger logger;
     private final PlatformScheduler scheduler;
+
+    /** Folia neither creates nor unloads worlds through the Bukkit API. */
+    private final boolean folia = ServerDetector.detect() instanceof ServerType.Folia;
 
     private final ChunkGenerator voidGenerator;
     private final ChunkGenerator plotGenerator;
@@ -91,6 +106,32 @@ public class WorldFactory {
 
     /** Paper 26.x stores the world UUID here instead of {@code uid.dat}. */
     private static final Path PAPER_METADATA = Path.of("data", "paper", "metadata.dat");
+
+    /** Spawn of a new VOID or PLOT world; these have no terrain to search for one. */
+    private static final Position GENERATED_SPAWN = Position.fine(0.5, 65, 0.5);
+
+    private static final String LEVEL_DAT = "level.dat";
+
+    /** Folders of a world that hold its chunks. */
+    private static final Set<String> CHUNK_FOLDERS = Set.of("region", "entities", "poi");
+
+    /** Files with chunks; data packs have folders of the same names with other files. */
+    private static final Pattern CHUNK_FILE = Pattern.compile("(?i).+\\.mc[ac]");
+
+    /** All that older versions left in the folder of a world they failed to create on Folia. */
+    private static final Set<String> LEFTOVER_FILES = Set.of(LEVEL_DAT, "session.lock", "uid.dat");
+
+    /** Folders inside a world folder of an older version, and the environment whose chunks they hold. */
+    private static final Map<Path, World.Environment> DIMENSION_FOLDERS = Map.of(
+            Path.of(""), World.Environment.NORMAL,
+            Path.of("DIM-1"), World.Environment.NETHER,
+            Path.of("DIM1"), World.Environment.THE_END,
+            Path.of("dimensions", "minecraft", "overworld"), World.Environment.NORMAL,
+            Path.of("dimensions", "minecraft", "the_nether"), World.Environment.NETHER,
+            Path.of("dimensions", "minecraft", "the_end"), World.Environment.THE_END);
+
+    /** Generator entry that older versions wrote to bukkit.yml for every world on Folia. */
+    private static final String VOID_ENTRY = "JExMultiverse:void";
 
     private static final int DELETE_ATTEMPTS = 3;
     private static final long DELETE_RETRY_DELAY_MS = 1_000L;
@@ -140,9 +181,9 @@ public class WorldFactory {
      * @param name        the world folder name
      * @param environment the world environment
      * @param type        the multiverse world type
-     * @return the created Bukkit world, or {@code null} on failure
+     * @return a future with the created Bukkit world, or empty on failure
      */
-    public @Nullable World createBukkitWorld(@NotNull String name,
+    public @NotNull CompletableFuture<Optional<World>> createBukkitWorld(@NotNull String name,
                                               World.@NotNull Environment environment,
                                               @NotNull MVWorldType type) {
         return createBukkitWorld(name, environment, type, null, null, null);
@@ -152,15 +193,18 @@ public class WorldFactory {
      * Creates a Bukkit world honoring per-world plot generation overrides.
      * Pass {@code null} for any override to fall back to the global config.
      *
+     * <p>Call on the main / global region thread; the future completes there. On Paper it is
+     * complete when this method returns.
+     *
      * @param name              the world folder name
      * @param environment       the world environment
      * @param type              the multiverse world type
      * @param plotSizeOverride  per-world plot size (PLOT only), or {@code null}
      * @param roadWidthOverride per-world road width (PLOT only), or {@code null}
      * @param schematicName     per-world schematic name (PLOT only), or {@code null}
-     * @return the created Bukkit world, or {@code null} on failure
+     * @return a future with the created Bukkit world, or empty on failure
      */
-    public @Nullable World createBukkitWorld(@NotNull String name,
+    public @NotNull CompletableFuture<Optional<World>> createBukkitWorld(@NotNull String name,
                                               World.@NotNull Environment environment,
                                               @NotNull MVWorldType type,
                                               @Nullable Integer plotSizeOverride,
@@ -187,58 +231,274 @@ public class WorldFactory {
      * @param allowExisting {@code true} when the folder is expected to exist already, as
      *                      for a persisted or freshly cloned world; {@code false} for a
      *                      brand-new world, where an existing legacy folder is refused
-     * @return the world, or {@code null} on failure
+     * @return a future with the world, or empty on failure, see {@link #createWorld}
      */
-    private @Nullable World openBukkitWorld(@NotNull WorldSpec spec, boolean allowExisting) {
+    private @NotNull CompletableFuture<Optional<World>> openBukkitWorld(@NotNull WorldSpec spec,
+                                                                        boolean allowExisting) {
         var name = spec.name();
         World existing = Bukkit.getWorld(name);
         if (existing != null) {
             logger.warn("World '{}' is already loaded in Bukkit (env={}); use import/adopt, not create.",
                     name, existing.getEnvironment());
-            return existing;
+            return CompletableFuture.completedFuture(Optional.of(existing));
         }
-        var folder = new File(Bukkit.getWorldContainer(), name);
-        if (!allowExisting && folder.isDirectory() && new File(folder, "level.dat").isFile()) {
-            logger.warn("World folder '{}' already exists on disk; use '/mv import {}' to adopt it "
-                    + "instead of creating a new one.", name, name);
-            return null;
+        if (!allowExisting && !folia && isFolderTaken(name)) {
+            return CompletableFuture.completedFuture(Optional.empty());
         }
-        var environment = spec.environment();
-        var type = spec.type();
-        var plotSizeOverride = spec.plotSizeOverride();
-        var roadWidthOverride = spec.roadWidthOverride();
-        var schematicName = spec.schematicName();
-        try {
-            var creator = new WorldCreator(name)
-                    .environment(environment);
-
-            var generator = getGeneratorForType(type, plotSizeOverride, roadWidthOverride, schematicName);
-            if (generator != null) {
-                creator.generator(generator);
+        return createWorld(spec, !allowExisting).handle((world, failure) -> {
+            if (failure != null) {
+                // Log the actual message + exception type so the operator sees WHY,
+                // not just that it failed. Full stack still attached via the throwable arg.
+                String msg = failure.getMessage() != null ? failure.getMessage() : "no message";
+                logger.error("Failed to create Bukkit world '{}' ({}: {})",
+                        name, failure.getClass().getSimpleName(), msg, failure);
+                return Optional.empty();
             }
-
-            var world = creator.createWorld();
             if (world == null) {
                 // Bukkit swallowed the failure (usually reserved name / io error);
                 // surface it with the coordinates we asked for so the operator has a
                 // starting point instead of a bare 'null'.
                 logger.error("Bukkit returned null when creating world '{}' (env={}, type={}). "
                         + "Common causes: reserved name, disk io failure, generator mismatch.",
-                        name, environment, type);
-                return null;
+                        name, spec.environment(), spec.type());
+                return Optional.empty();
             }
             applySpawnChunkRadius(world, false);
             logger.info("Created Bukkit world '{}' (env={}, type={}, plot-override={}/{}, schematic={})",
-                    name, environment, type, plotSizeOverride, roadWidthOverride, schematicName);
-            return world;
-        } catch (Exception e) {
-            // Log the actual message + exception type so the operator sees WHY,
-            // not just that it failed. Full stack still attached via the throwable arg.
-            String msg = e.getMessage() != null ? e.getMessage() : "no message";
-            logger.error("Failed to create Bukkit world '{}' ({}: {})",
-                    name, e.getClass().getSimpleName(), msg, e);
-            return null;
+                    name, spec.environment(), spec.type(), spec.plotSizeOverride(), spec.roadWidthOverride(),
+                    spec.schematicName());
+            return Optional.of(world);
+        });
+    }
+
+    /**
+     * Whether a folder with a {@code level.dat} already uses the name of a new world. On Folia the
+     * leftover of an older version does not count. Logs what to do instead.
+     */
+    public boolean isFolderTaken(@NotNull String name) {
+        try {
+            if (!hasLevelData(name) || (folia && isLeftover(name))) {
+                return false;
+            }
+        } catch (RuntimeException e) {
+            logger.error("World '{}' is not created because its folder on disk cannot be checked", name, e);
+            return true;
         }
+        logger.warn("World folder '{}' already exists on disk; use '/mv import {}' to adopt it "
+                + "instead of creating a new one.", name, name);
+        return true;
+    }
+
+    /** Whether a folder with a {@code level.dat} lies where the server looks for worlds of older versions. */
+    public boolean hasLevelData(@NotNull String name) {
+        return Files.isRegularFile(legacyFolder(name).resolve(LEVEL_DAT));
+    }
+
+    /**
+     * The folder the server takes a world of an older version from. Folia is asked for it, as its
+     * world container is the parent of the main world, which can lie deeper.
+     */
+    public static @NotNull Path legacyFolder(@NotNull String name) {
+        if (!(ServerDetector.detect() instanceof ServerType.Folia)) {
+            return Bukkit.getWorldContainer().toPath().resolve(name);
+        }
+        return RuntimeWorldLoaderResolver.resolve(null)
+                .orElseThrow(() -> new IllegalStateException(
+                        "no RuntimeWorldLoader on the classpath, the folia-nms module is missing"))
+                .legacyFolder(name);
+    }
+
+    /**
+     * The folders with chunks inside a world folder, relative to it; the world folder itself is the empty
+     * path. A chunk folder in another case, which the server does not take over, is listed itself.
+     */
+    private static @NotNull Set<Path> dimensionFolders(@NotNull Path worldFolder) throws IOException {
+        var found = new TreeSet<Path>();
+        if (!Files.isDirectory(worldFolder)) {
+            return found;
+        }
+        try (var files = Files.walk(worldFolder, FileVisitOption.FOLLOW_LINKS)) {
+            for (var file : (Iterable<Path>) files::iterator) {
+                var parent = worldFolder.relativize(file).getParent();
+                if (parent == null || !CHUNK_FILE.matcher(file.getFileName().toString()).matches()) {
+                    continue;
+                }
+                var chunkFolder = parent.getFileName().toString();
+                if (CHUNK_FOLDERS.contains(chunkFolder.toLowerCase(Locale.ROOT)) && !Files.isDirectory(file)) {
+                    found.add(CHUNK_FOLDERS.contains(chunkFolder)
+                            ? Objects.requireNonNullElse(parent.getParent(), Path.of("")) : parent);
+                }
+            }
+        }
+        return found;
+    }
+
+    /**
+     * Refuses a world folder of an older version that is or holds a link. The server would move its chunks
+     * out and then fail, or drop a dead link. It copes with a linked chunk folder.
+     */
+    private static void requireNoLinks(@NotNull Path folder) throws IOException {
+        try (var files = Files.walk(folder, FileVisitOption.FOLLOW_LINKS)) {
+            var link = files.filter(file -> Files.isSymbolicLink(file)
+                    && !(Files.isDirectory(file) && CHUNK_FOLDERS.contains(file.getFileName().toString()))).findFirst();
+            if (link.isPresent()) {
+                throw new IllegalStateException("world folder " + folder.toAbsolutePath().normalize()
+                        + " cannot be taken over because " + link.get() + " is a link - nothing was changed");
+            }
+        }
+    }
+
+    /**
+     * Refuses a world folder of an older version that holds chunks of another environment. The server
+     * takes over the requested environment only and deletes the rest of the folder with all its chunks.
+     */
+    private static void requireChunksOf(@NotNull World.Environment environment, @NotNull String name)
+            throws IOException {
+        var folder = legacyFolder(name);
+        if (!Files.isRegularFile(folder.resolve(LEVEL_DAT))
+                && !Files.isRegularFile(folder.resolve(LEVEL_DAT + "_old"))) {
+            return;
+        }
+        requireNoLinks(folder);
+        var found = dimensionFolders(folder);
+        if (found.isEmpty() || (found.size() == 1 && DIMENSION_FOLDERS.get(found.iterator().next()) == environment)) {
+            return;
+        }
+        var described = found.stream()
+                .map(path -> DIMENSION_FOLDERS.containsKey(path) ? DIMENSION_FOLDERS.get(path).name() : path.toString())
+                .collect(Collectors.joining(", "));
+        throw new IllegalStateException("world folder " + folder.toAbsolutePath().normalize()
+                + " holds chunks of " + described + ", but was requested as " + environment + " - nothing was changed");
+    }
+
+    /**
+     * Whether the world folder is what older versions left on Folia for every world they failed to
+     * create: a bare {@code level.dat}, and the void entry in the bukkit.yml of the working directory.
+     */
+    private static boolean isLeftover(@NotNull String name) {
+        var folder = legacyFolder(name);
+        if (Files.isSymbolicLink(folder) || !Files.isRegularFile(folder.resolve(LEVEL_DAT))
+                || !VOID_ENTRY.equals(YamlConfiguration.loadConfiguration(new File("bukkit.yml"))
+                        .getString("worlds." + name + ".generator"))) {
+            return false;
+        }
+        try (var entries = Files.list(folder)) {
+            return entries.allMatch(entry -> LEFTOVER_FILES.contains(entry.getFileName().toString())
+                    && Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /**
+     * Whether opening a world goes on after the call returned, as on Folia. The world is then listed
+     * by the server before its spawn is known.
+     */
+    public boolean opensInBackground() {
+        return folia;
+    }
+
+    /**
+     * Has the server create the world: through the Bukkit API, on Folia through the
+     * {@link RuntimeWorldLoader}. Completes on the main / global region thread, on Paper before it
+     * returns.
+     *
+     * @param isNew whether no row describes the world yet
+     */
+    private @NotNull CompletableFuture<World> createWorld(@NotNull WorldSpec spec, boolean isNew) {
+        try {
+            var creator = new WorldCreator(spec.name()).environment(spec.environment());
+            var generator = getGeneratorForType(spec.type(), spec.plotSizeOverride(),
+                    spec.roadWidthOverride(), spec.schematicName());
+            if (generator != null) {
+                creator.generator(generator);
+            }
+            return folia ? createFoliaWorld(creator, spec.type(), isNew)
+                    : CompletableFuture.completedFuture(creator.createWorld());
+        } catch (Exception e) {
+            return CompletableFuture.failedFuture(e);
+        }
+    }
+
+    private @NotNull CompletableFuture<World> createFoliaWorld(@NotNull WorldCreator creator,
+                                                               @NotNull MVWorldType type,
+                                                               boolean isNew) throws IOException {
+        var loader = RuntimeWorldLoaderResolver.resolve(logger);
+        if (loader.isEmpty()) {
+            return CompletableFuture.failedFuture(new IllegalStateException(
+                    "no RuntimeWorldLoader on the classpath, the folia-nms module is missing"));
+        }
+        requireChunksOf(creator.environment(), creator.name());
+        if (isNew) {
+            moveLeftoverAside(creator.name());
+        }
+        if (type == MVWorldType.DEFAULT) {
+            applyConfiguredGenerator(creator, isNew);
+        } else {
+            creator.forcedSpawnPosition(GENERATED_SPAWN, 0, 0);
+        }
+        var opened = new CompletableFuture<World>();
+        loader.get().loadWorld(creator, scheduler::runAsync).whenComplete((world, failure) -> {
+            Runnable finish = () -> {
+                if (failure != null) {
+                    opened.completeExceptionally(failure);
+                } else {
+                    opened.complete(world);
+                }
+            };
+            if (Bukkit.isGlobalTickThread()) {
+                finish.run();
+            } else {
+                scheduler.runSync(finish);
+            }
+        });
+        return opened;
+    }
+
+    /**
+     * Renames the leftover of an older version, whose seed and void terrain the server would take over.
+     */
+    private void moveLeftoverAside(@NotNull String name) throws IOException {
+        if (!isLeftover(name)) {
+            return;
+        }
+        var folder = legacyFolder(name);
+        var target = folder.resolveSibling(folder.getFileName() + ".unused-" + System.currentTimeMillis());
+        Files.move(folder, target);
+        logger.info("Moved the leftover world folder {} of an older version to {}", folder, target);
+    }
+
+    /** The server's bukkit.yml, which {@code --bukkit-settings} can place elsewhere. */
+    private static @NotNull File bukkitSettings() throws IOException {
+        try {
+            var file = Bukkit.getServer().getClass().getDeclaredMethod("getConfigFile");
+            file.setAccessible(true);
+            return (File) file.invoke(Bukkit.getServer());
+        } catch (ReflectiveOperationException e) {
+            throw new IOException("cannot tell where the server keeps its bukkit.yml", e);
+        }
+    }
+
+    /**
+     * Gives the world the generator that bukkit.yml names for it. The void entry that older versions
+     * wrote for every world is removed instead when the world has neither a row nor files.
+     */
+    private void applyConfiguredGenerator(@NotNull WorldCreator creator, boolean isNew) throws IOException {
+        var file = bukkitSettings();
+        var config = YamlConfiguration.loadConfiguration(file);
+        var key = "worlds." + creator.name() + ".generator";
+        var generator = config.getString(key, "");
+        if (generator.isEmpty()) {
+            return;
+        }
+        if (isNew && VOID_ENTRY.equals(generator) && !hasLevelData(creator.name())
+                && dimensionFolders(resolveWorldFolder(creator.key().getKey())).isEmpty()) {
+            config.set(key, null);
+            config.save(file);
+            logger.info("Removed the unused void generator of world '{}' from bukkit.yml", creator.name());
+            return;
+        }
+        creator.generator(generator);
     }
 
     /**
@@ -334,18 +594,12 @@ public class WorldFactory {
             var futures = new ArrayList<CompletableFuture<Void>>(worlds.size());
             for (var mvWorld : worlds) {
                 var f = new CompletableFuture<Void>();
-                scheduler.runSync(() -> {
-                    try {
-                        loadWorld(mvWorld);
-                    } catch (Exception e) {
-                        if (e instanceof InterruptedException) {
-                            Thread.currentThread().interrupt();
-                        }
-                        logger.error("Failed to load world '{}'", mvWorld.getIdentifier(), e);
-                    } finally {
-                        f.complete(null);
+                scheduler.runSync(() -> loadWorld(mvWorld).whenComplete((world, failure) -> {
+                    if (failure != null) {
+                        logger.error("Failed to load world '{}'", mvWorld.getIdentifier(), failure);
                     }
-                });
+                    f.complete(null);
+                }));
                 futures.add(f);
             }
             return CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]))
@@ -357,40 +611,87 @@ public class WorldFactory {
     }
 
     /**
-     * Loads a single MVWorld into Bukkit, creating the world if it does not exist.
+     * Loads a single MVWorld into Bukkit, creating the world if it does not exist. Call on the
+     * main / global region thread; the future completes there, on Paper before this returns.
      *
      * @param mvWorld the world entity to load
-     * @return the loaded Bukkit world, or {@code null} on failure
+     * @return a future with the loaded Bukkit world, or empty on failure
      */
-    public @Nullable World loadWorld(@NotNull MVWorld mvWorld) {
+    public @NotNull CompletableFuture<Optional<World>> loadWorld(@NotNull MVWorld mvWorld) {
+        try {
+            return openManagedWorld(mvWorld);
+        } catch (Exception e) {
+            return CompletableFuture.failedFuture(e);
+        }
+    }
+
+    private @NotNull CompletableFuture<Optional<World>> openManagedWorld(@NotNull MVWorld mvWorld) {
         var existing = Bukkit.getWorld(mvWorld.getIdentifier());
         if (existing != null) {
             cacheWorld(mvWorld);
             logger.debug("World '{}' already loaded in Bukkit", mvWorld.getIdentifier());
             EventDispatch.fire(new MVWorldLoadedEvent(mvWorld.toSnapshot()), scheduler);
-            return existing;
+            return CompletableFuture.completedFuture(Optional.of(existing));
         }
 
         if (EventDispatch.fireSync(new MVWorldLoadEvent(mvWorld.toSnapshot()))) {
             logger.debug("Load of world '{}' cancelled by a listener", mvWorld.getIdentifier());
-            return null;
+            return CompletableFuture.completedFuture(Optional.empty());
         }
 
-        var world = openBukkitWorld(new WorldSpec(mvWorld.getIdentifier(), mvWorld.getEnvironment(),
+        return openBukkitWorld(new WorldSpec(mvWorld.getIdentifier(), mvWorld.getEnvironment(),
                 mvWorld.getType(), mvWorld.getPlotSizeOverride(), mvWorld.getRoadWidthOverride(),
-                mvWorld.getSchematicName()), true);
-        if (world != null) {
-            cacheWorld(mvWorld);
-            applyWorldSettings(world, mvWorld);
-            logger.info("Loaded world '{}'", mvWorld.getIdentifier());
-            EventDispatch.fire(new MVWorldLoadedEvent(mvWorld.toSnapshot()), scheduler);
-        } else {
-            logger.warn("Failed to load world '{}'", mvWorld.getIdentifier());
+                mvWorld.getSchematicName()), true).thenApply(opened -> {
+                    if (opened.isPresent()) {
+                        replaceProvisionalSpawn(mvWorld, opened.get());
+                        cacheWorld(mvWorld);
+                        applyWorldSettings(opened.get(), mvWorld);
+                        logger.info("Loaded world '{}'", mvWorld.getIdentifier());
+                        EventDispatch.fire(new MVWorldLoadedEvent(mvWorld.toSnapshot()), scheduler);
+                    } else {
+                        logger.warn("Failed to load world '{}'", mvWorld.getIdentifier());
+                    }
+                    return opened;
+                });
+    }
+
+    /** Stores the spawn that a repeated search has found, when the row still holds the provisional one. */
+    private void replaceProvisionalSpawn(@NotNull MVWorld mvWorld, @NotNull World world) {
+        var found = world.getSpawnLocation();
+        if (!folia || !isProvisional(mvWorld.getSpawnLocation()) || isProvisional(found)) {
+            return;
         }
-        return world;
+        mvWorld.setSpawnLocation(found);
+        repository.saveWorld(mvWorld).exceptionally(ex -> {
+            logger.error("Failed to store the spawn of world '{}'", mvWorld.getIdentifier(), ex);
+            return null;
+        });
+    }
+
+    private static boolean isProvisional(@Nullable Location spawn) {
+        var provisional = RuntimeWorldLoader.PROVISIONAL_SPAWN;
+        return spawn != null && spawn.getX() == provisional.x() && spawn.getY() == provisional.y()
+                && spawn.getZ() == provisional.z();
     }
 
     // ── World unloading ─────────────────────────────────────────────────────────
+
+    /**
+     * Whether the world is loaded on a server that cannot unload it, which is Folia. Resetting,
+     * deleting and cloning need the world offline, so they have to ask this before they change
+     * anything. Logs the refusal.
+     *
+     * @param identifier the world name
+     * @return {@code true} if the world stays loaded until the server stops
+     */
+    public boolean refusesUnload(@NotNull String identifier) {
+        if (!folia || Bukkit.getWorld(identifier) == null) {
+            return false;
+        }
+        logger.warn("Folia cannot unload worlds while the server runs - '{}' stays loaded, nothing was changed",
+                identifier);
+        return true;
+    }
 
     /**
      * Unloads a world from Bukkit and removes it from the cache.
@@ -422,6 +723,9 @@ public class WorldFactory {
         if (world == null) {
             invalidateCache(identifier);
             return true;
+        }
+        if (refusesUnload(identifier)) {
+            return false;
         }
 
         // Snapshot before the cache entry is invalidated, so the post-event can still
@@ -464,7 +768,7 @@ public class WorldFactory {
     }
 
     /**
-     * Unloads a world, treating a server that refuses runtime unloads (Folia throws) as
+     * Unloads a world, treating a server that throws on the unload as
      * a failed unload instead of letting the exception escape the scheduler task, which
      * would leave the caller's future pending forever.
      *

@@ -21,6 +21,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.BiFunction;
+import java.util.function.Supplier;
 import java.util.logging.Level;
 
 /**
@@ -115,7 +116,8 @@ public class MultiverseEditorView extends MultiverseBaseView {
         render.slot(third[3], WorldEditorCards.gameRules(player, world))
                 .onClick(click -> click.openForPlayer(MultiverseGameRulesView.class, copyData(click)));
 
-        render.slot(SAVE_SLOT, WorldEditorCards.save(player)).onClick(c -> handleSave(c, world, service));
+        render.slot(SAVE_SLOT, WorldEditorCards.save(player)).onClick(c ->
+                changeWorld(pluginState.get(c), player, () -> world, staged -> handleSave(c, staged, service)));
     }
 
     private void handleSpawn(@NotNull SlotClickContext click, @NotNull MVWorld world) {
@@ -144,7 +146,7 @@ public class MultiverseEditorView extends MultiverseBaseView {
                 .filter(other -> !other.getIdentifier().equals(world.getIdentifier()))
                 .findFirst();
         service.setGlobalSpawn(world.getIdentifier()).thenAccept(success ->
-                PlatformScheduler.of(pluginState.get(click)).runSync(() -> {
+                PlatformScheduler.of(pluginState.get(click)).runAtEntity(p, () -> {
                     if (Boolean.TRUE.equals(success)) {
                         world.setGlobalizedSpawn(true);
                         previous.ifPresentOrElse(
@@ -159,20 +161,22 @@ public class MultiverseEditorView extends MultiverseBaseView {
     }
 
     private void handlePvp(@NotNull SlotClickContext click, @NotNull MVWorld world) {
-        world.setPvpEnabled(!world.isPvpEnabled());
-        World live = Bukkit.getWorld(world.getIdentifier());
-        if (live != null) {
-            live.setGameRule(GameRules.PVP, world.isPvpEnabled());
-        }
-        notify(click.getPlayer(), "pvp" + TOGGLED, world, stateWord(world.isPvpEnabled()));
-        refresh(click, world, WorldEditorCards::pvp);
+        change(click, world, "pvp" + TOGGLED, WorldEditorCards::pvp, () -> {
+            world.setPvpEnabled(!world.isPvpEnabled());
+            World live = Bukkit.getWorld(world.getIdentifier());
+            if (live != null) {
+                live.setGameRule(GameRules.PVP, world.isPvpEnabled());
+            }
+            return stateWord(world.isPvpEnabled());
+        });
     }
 
     private void handleKeepSpawn(@NotNull SlotClickContext click, @NotNull MVWorld world) {
-        world.setKeepSpawnLoaded(!world.isKeepSpawnLoaded());
-        preview(click, world);
-        notify(click.getPlayer(), "keep_spawn" + TOGGLED, world, stateWord(world.isKeepSpawnLoaded()));
-        refresh(click, world, WorldEditorCards::keepSpawn);
+        change(click, world, "keep_spawn" + TOGGLED, WorldEditorCards::keepSpawn, () -> {
+            world.setKeepSpawnLoaded(!world.isKeepSpawnLoaded());
+            preview(click, world);
+            return stateWord(world.isKeepSpawnLoaded());
+        });
     }
 
     private void handleTime(@NotNull SlotClickContext click, @NotNull MVWorld world) {
@@ -181,27 +185,27 @@ public class MultiverseEditorView extends MultiverseBaseView {
             notify(click.getPlayer(), NOT_LOADED, world, null);
             return;
         }
-        long next = nextTime(live.getTime());
-        live.setTime(next);
-        if (world.getFixedTime() != null) {
-            world.setFixedTime(next);
-        }
-        notify(click.getPlayer(), "time.updated", world, WorldEditorCards.timePhase(next));
-        refresh(click, world, WorldEditorCards::time);
+        change(click, world, "time.updated", WorldEditorCards::time, () -> {
+            long next = nextTime(live.getTime());
+            live.setTime(next);
+            if (world.getFixedTime() != null) {
+                world.setFixedTime(next);
+            }
+            return WorldEditorCards.timePhase(next);
+        });
     }
 
     private void handleTimeLock(@NotNull SlotClickContext click, @NotNull MVWorld world) {
-        if (world.getFixedTime() != null) {
-            world.setFixedTime(null);
-            notify(click.getPlayer(), "time_lock" + TOGGLED, world, DISABLED);
-        } else {
+        change(click, world, "time_lock" + TOGGLED, WorldEditorCards::timeLock, () -> {
             World live = Bukkit.getWorld(world.getIdentifier());
-            long pinned = live == null ? DEFAULT_PINNED_TIME : live.getTime();
+            Long pinned = null;
+            if (world.getFixedTime() == null) {
+                pinned = live == null ? DEFAULT_PINNED_TIME : live.getTime();
+            }
             world.setFixedTime(pinned);
-            notify(click.getPlayer(), "time_lock" + TOGGLED, world, WorldEditorCards.timePhase(pinned));
-        }
-        preview(click, world);
-        refresh(click, world, WorldEditorCards::timeLock);
+            preview(click, world);
+            return pinned == null ? DISABLED : WorldEditorCards.timePhase(pinned);
+        });
     }
 
     private void handleWeather(@NotNull SlotClickContext click, @NotNull MVWorld world) {
@@ -210,37 +214,43 @@ public class MultiverseEditorView extends MultiverseBaseView {
             notify(click.getPlayer(), NOT_LOADED, world, null);
             return;
         }
-        cycleWeather(live);
-        if (world.isWeatherLocked()) {
-            world.setWeatherType(WorldEditorCards.weatherPhase(live).toUpperCase(Locale.ROOT));
-        }
-        notify(click.getPlayer(), "weather.updated", world, WorldEditorCards.weatherPhase(live));
-        refresh(click, world, WorldEditorCards::weather);
+        change(click, world, "weather.updated", WorldEditorCards::weather, () -> {
+            cycleWeather(live);
+            if (world.isWeatherLocked()) {
+                world.setWeatherType(WorldEditorCards.weatherPhase(live).toUpperCase(Locale.ROOT));
+            }
+            return WorldEditorCards.weatherPhase(live);
+        });
     }
 
     private void handleWeatherLock(@NotNull SlotClickContext click, @NotNull MVWorld world) {
-        if (world.isWeatherLocked()) {
-            world.setWeatherLocked(false);
-            world.setWeatherType(null);
-            notify(click.getPlayer(), "weather_lock" + TOGGLED, world, DISABLED);
-        } else {
+        change(click, world, "weather_lock" + TOGGLED, WorldEditorCards::weatherLock, () -> {
+            boolean locked = !world.isWeatherLocked();
             World live = Bukkit.getWorld(world.getIdentifier());
-            world.setWeatherLocked(true);
-            world.setWeatherType(live == null ? "CLEAR" : WorldEditorCards.weatherPhase(live).toUpperCase(Locale.ROOT));
-            notify(click.getPlayer(), "weather_lock" + TOGGLED, world,
-                    WorldEditorCards.weatherWord(world.getWeatherType()));
-        }
-        preview(click, world);
-        refresh(click, world, WorldEditorCards::weatherLock);
+            String type = live == null ? "CLEAR" : WorldEditorCards.weatherPhase(live).toUpperCase(Locale.ROOT);
+            world.setWeatherLocked(locked);
+            world.setWeatherType(locked ? type : null);
+            preview(click, world);
+            return locked ? WorldEditorCards.weatherWord(type) : DISABLED;
+        });
     }
 
     private void handleDifficulty(@NotNull SlotClickContext click, @NotNull MVWorld world) {
-        String next = WorldEditorCards.nextDifficulty(world.getDifficulty());
-        world.setDifficulty(next);
-        preview(click, world);
-        notify(click.getPlayer(), "difficulty.updated", world,
-                next == null ? "unmanaged" : next.toLowerCase(Locale.ROOT));
-        refresh(click, world, WorldEditorCards::difficulty);
+        change(click, world, "difficulty.updated", WorldEditorCards::difficulty, () -> {
+            String next = WorldEditorCards.nextDifficulty(world.getDifficulty());
+            world.setDifficulty(next);
+            preview(click, world);
+            return next == null ? "unmanaged" : next.toLowerCase(Locale.ROOT);
+        });
+    }
+
+    /** Runs a change that touches the live world; the message and the new card follow once it worked. */
+    private void change(@NotNull SlotClickContext click, @NotNull MVWorld world, @NotNull String key,
+                        @NotNull BiFunction<Player, MVWorld, ItemStack> card, @NotNull Supplier<String> change) {
+        changeWorld(pluginState.get(click), click.getPlayer(), change, word -> {
+            notify(click.getPlayer(), key, world, word);
+            refresh(click, world, card);
+        });
     }
 
     private void handleBuildLock(@NotNull SlotClickContext click, @NotNull MVWorld world) {
@@ -256,12 +266,13 @@ public class MultiverseEditorView extends MultiverseBaseView {
         refresh(click, world, WorldEditorCards::interactions);
     }
 
+    /** Called through {@link #changeWorld} so that it saves after changes still waiting on Folia. */
     private void handleSave(@NotNull SlotClickContext click, @NotNull MVWorld world,
                             @NotNull MultiverseService service) {
         Player p = click.getPlayer();
         JavaPlugin plugin = pluginState.get(click);
         service.updateWorld(world).thenAccept(saved ->
-                PlatformScheduler.of(plugin).runSync(() ->
+                PlatformScheduler.of(plugin).runAtEntity(p, () ->
                         MultiverseCards.msg(MSG + "save.success").prefix()
                                 .with(KEY_WORLD_NAME, saved.getIdentifier())
                                 .send(p))
@@ -271,7 +282,7 @@ public class MultiverseEditorView extends MultiverseBaseView {
             Throwable rootCause = ex.getCause() != null ? ex.getCause() : ex;
             String detail = rootCause.getMessage() != null ? ": " + rootCause.getMessage() : "";
             String error = rootCause.getClass().getSimpleName() + detail;
-            PlatformScheduler.of(plugin).runSync(() ->
+            PlatformScheduler.of(plugin).runAtEntity(p, () ->
                     MultiverseCards.msg(MSG + "save.failed").prefix()
                             .with(KEY_WORLD_NAME, worldIdentifier)
                             .with("error", error)

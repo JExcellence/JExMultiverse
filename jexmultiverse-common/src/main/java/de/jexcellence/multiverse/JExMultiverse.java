@@ -221,7 +221,6 @@ public abstract class JExMultiverse {
             final var worldsSection = config.getConfigurationSection("worlds");
             if (worldsSection == null) return;
 
-            final File container = resolveWorldContainer();
             boolean configDirty = false;
             for (final String worldName : new ArrayList<>(worldsSection.getKeys(false))) {
                 final String generator = worldsSection.getString(worldName + ".generator");
@@ -232,7 +231,7 @@ public abstract class JExMultiverse {
                     configDirty = true;
                     logger.info("[startup] Removed stale bukkit.yml entry for Folia companion world '{}'", worldName);
                 } else {
-                    deleteStaleUidDat(container, worldName);
+                    deleteStaleUidDat(worldName);
                 }
             }
 
@@ -245,17 +244,8 @@ public abstract class JExMultiverse {
         }
     }
 
-    private File resolveWorldContainer() {
-        try {
-            return Bukkit.getWorldContainer();
-        } catch (final Exception ignored) {
-            return new File(".");
-        }
-    }
-
-    private void deleteStaleUidDat(@NotNull File container,
-                                    @NotNull String worldName) {
-        final File uidDat = new File(new File(container, worldName), "uid.dat");
+    private void deleteStaleUidDat(@NotNull String worldName) {
+        final File uidDat = WorldFactory.legacyFolder(worldName).resolve("uid.dat").toFile();
         if (uidDat.exists()) {
             try {
                 java.nio.file.Files.delete(uidDat.toPath());

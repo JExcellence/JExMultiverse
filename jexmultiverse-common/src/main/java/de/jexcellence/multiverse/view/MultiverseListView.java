@@ -110,7 +110,7 @@ public class MultiverseListView extends MultiverseBaseView {
             spawn.setWorld(live);
         }
         click.closeForPlayer();
-        PlatformScheduler.of(pluginState.get(click)).runSync(() -> player.teleportAsync(spawn).thenAccept(success -> {
+        PlatformScheduler.of(pluginState.get(click)).runAtEntity(player, () -> player.teleportAsync(spawn).thenAccept(success -> {
             if (Boolean.TRUE.equals(success)) {
                 MultiverseCards.msg("multiverse.teleported").prefix()
                         .with(KEY_WORLD_NAME, world.getIdentifier()).send(player);
