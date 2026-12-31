@@ -9,7 +9,9 @@ multiverse:
   invalid_environment: "<#F87171>[X]</#F87171> <#94A3B8>Unbekannte Umgebung <#F1F5F9>{environment}</#F1F5F9>. Nutze <#FB923C>NORMAL</#FB923C>, <#FB923C>NETHER</#FB923C> oder <#FB923C>THE_END</#FB923C>.</#94A3B8>"
   invalid_type: "<#F87171>[X]</#F87171> <#94A3B8>Unbekannter Welttyp <#F1F5F9>{type}</#F1F5F9>. Nutze <#FB923C>DEFAULT</#FB923C>, <#FB923C>VOID</#FB923C> oder <#FB923C>PLOT</#FB923C>.</#94A3B8>"
   type_not_available: "<#F87171>[X]</#F87171> <#94A3B8>Der Welttyp <#F1F5F9>{type}</#F1F5F9> ist in dieser Edition nicht enthalten.</#94A3B8>"
+  # Nur noch für translation-updates.yml, wird nicht mehr gesendet.
   type_not_supported_on_platform: "<#F87171>[X]</#F87171> <#94A3B8>Folia kann keine Welten vom Typ <#F1F5F9>{type}</#F1F5F9> erstellen: Der Welt-Loader hat keinen Generator, die Welt wäre leer. Nutze Standard oder Leer.</#94A3B8>"
+  folia_stays_loaded: "<#F87171>[X]</#F87171> <#94A3B8><#F1F5F9>{world_name}</#F1F5F9> bleibt geladen. Folia kann Welten im laufenden Betrieb nicht entladen, zurücksetzen, klonen oder löschen. Nichts wurde verändert.</#94A3B8>"
   world_limit_reached: "<#F87171>[X]</#F87171> <#94A3B8>Das Weltenlimit von <#F1F5F9>{max}</#F1F5F9> ist erreicht.</#94A3B8>"
   world_does_not_exist: "<#F87171>[X]</#F87171> <#94A3B8>Es gibt keine Welt namens <#F1F5F9>{world_name}</#F1F5F9>.</#94A3B8>"
   world_already_exists: "<#F87171>[X]</#F87171> <#94A3B8>Eine Welt namens <#F1F5F9>{world_name}</#F1F5F9> gibt es schon.</#94A3B8>"

@@ -52,7 +52,7 @@ public final class PlotWallOps {
      * plotHeight + wallHeight}, on the road column right outside each edge and only along the edge, so the road
      * corners stay free for corner posts. Edge cells whose adjacent grid cell belongs to {@code merge} are skipped.
      */
-    public static void applyWalls(@NotNull World world,
+    public static void applyWalls(@NotNull BlockEdits edits,
                                    @NotNull Plot plot,
                                    int plotSize, int roadWidth,
                                    @NotNull PlotWorldConfig config,
@@ -67,16 +67,16 @@ public final class PlotWallOps {
 
         var style = new WallStyle(plotHeight, wallHeight, paint, config.decor().hasCornerPosts());
         if (!neighbourMerged(merge, plot.getGridX(), plot.getGridZ() - 1)) {
-            stripeX(world, x0, x0 + plotSize - 1, z0 - 1, style);
+            stripeX(edits, x0, x0 + plotSize - 1, z0 - 1, style);
         }
         if (!neighbourMerged(merge, plot.getGridX(), plot.getGridZ() + 1)) {
-            stripeX(world, x0, x0 + plotSize - 1, z0 + plotSize, style);
+            stripeX(edits, x0, x0 + plotSize - 1, z0 + plotSize, style);
         }
         if (!neighbourMerged(merge, plot.getGridX() - 1, plot.getGridZ())) {
-            stripeZ(world, x0 - 1, z0, z0 + plotSize - 1, style);
+            stripeZ(edits, x0 - 1, z0, z0 + plotSize - 1, style);
         }
         if (!neighbourMerged(merge, plot.getGridX() + 1, plot.getGridZ())) {
-            stripeZ(world, x0 + plotSize, z0, z0 + plotSize - 1, style);
+            stripeZ(edits, x0 + plotSize, z0, z0 + plotSize - 1, style);
         }
     }
 
@@ -84,7 +84,7 @@ public final class PlotWallOps {
      * Loads the chunks the wall line of {@code plot} crosses. {@link #applyWalls} on chunks that are not there yet makes
      * the server wait for each of them, up to twenty for one new plot.
      *
-     * @return completes on the main thread once every chunk is loaded
+     * @return completes on a server thread once every chunk is loaded
      */
     static @NotNull CompletableFuture<Void> loadEdge(@NotNull World world, @NotNull Plot plot, int plotSize,
                                                      int roadWidth) {
@@ -125,10 +125,10 @@ public final class PlotWallOps {
             return WallShapes.lineAt(paint.wall(), alongX, index, last, postsAtEnds);
         }
 
-        void paintEdge(@NotNull World world, int x, int z) {
+        void paintEdge(@NotNull BlockEdits edits, int x, int z) {
             var edge = paint.edge();
             if (edge != null) {
-                world.getBlockAt(x, plotHeight, z).setType(edge.at(x, z), false);
+                edits.set(x, plotHeight, z, edge.at(x, z));
             }
         }
     }
@@ -138,22 +138,22 @@ public final class PlotWallOps {
         return neighbour != null && merge.ids().contains(neighbour.getId());
     }
 
-    private static void stripeX(@NotNull World world, int minX, int maxX, int z, @NotNull WallStyle style) {
+    private static void stripeX(@NotNull BlockEdits edits, int minX, int maxX, int z, @NotNull WallStyle style) {
         for (int x = minX; x <= maxX; x++) {
             var shape = style.at(x - minX, maxX - minX, true);
-            style.paintEdge(world, x, z);
+            style.paintEdge(edits, x, z);
             for (int dy = 1; dy <= style.wallHeight(); dy++) {
-                world.getBlockAt(x, style.plotHeight() + dy, z).setBlockData(shape, false);
+                edits.set(x, style.plotHeight() + dy, z, shape);
             }
         }
     }
 
-    private static void stripeZ(@NotNull World world, int x, int minZ, int maxZ, @NotNull WallStyle style) {
+    private static void stripeZ(@NotNull BlockEdits edits, int x, int minZ, int maxZ, @NotNull WallStyle style) {
         for (int z = minZ; z <= maxZ; z++) {
             var shape = style.at(z - minZ, maxZ - minZ, false);
-            style.paintEdge(world, x, z);
+            style.paintEdge(edits, x, z);
             for (int dy = 1; dy <= style.wallHeight(); dy++) {
-                world.getBlockAt(x, style.plotHeight() + dy, z).setBlockData(shape, false);
+                edits.set(x, style.plotHeight() + dy, z, shape);
             }
         }
     }
