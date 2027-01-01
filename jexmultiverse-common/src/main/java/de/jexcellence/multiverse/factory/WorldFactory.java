@@ -578,7 +578,7 @@ public class WorldFactory {
      * @return a future that completes when all worlds are loaded and adopted
      */
     public @NotNull CompletableFuture<Void> loadAllWorlds() {
-        return repository.findAllAsync().thenCompose(worlds -> {
+        return storePlotGrids().thenCompose(v -> repository.findAllAsync()).thenCompose(worlds -> {
             if (worlds.isEmpty()) {
                 logger.info("No persisted worlds to load");
                 return CompletableFuture.completedFuture(null);
@@ -606,6 +606,27 @@ public class WorldFactory {
                     .thenRun(() -> logger.info("All {} world(s) loaded and cached", worlds.size()));
         }).exceptionally(ex -> {
             logger.error("Failed to load worlds from database", ex);
+            return null;
+        });
+    }
+
+    /**
+     * Stores the plot size and road width of plot worlds from older versions, which followed config.yml. Skipped while
+     * config.yml cannot be read, as the worlds would get the built-in numbers for good.
+     */
+    private @NotNull CompletableFuture<Void> storePlotGrids() {
+        if (!PlotWorldConfig.isReadable(plugin.getDataFolder())) {
+            logger.error("config.yml cannot be read, so the built-in plot size {} and road width {} are in use",
+                    plotConfig.plotSize(), plotConfig.roadWidth());
+            return CompletableFuture.completedFuture(null);
+        }
+        return repository.storeMissingPlotGrid(plotConfig.plotSize(), plotConfig.roadWidth()).handle((stored, failure) -> {
+            if (failure != null) {
+                logger.error("Failed to store the plot size and road width of existing plot worlds", failure);
+            } else if (stored > 0) {
+                logger.info("Stored the current plot size {} and road width {} with {} existing plot world(s)",
+                        plotConfig.plotSize(), plotConfig.roadWidth(), stored);
+            }
             return null;
         });
     }

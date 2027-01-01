@@ -1,6 +1,7 @@
 package de.jexcellence.multiverse.database.repository;
 
 import de.jexcellence.jehibernate.repository.base.AbstractCrudRepository;
+import de.jexcellence.multiverse.api.MVWorldType;
 import de.jexcellence.multiverse.database.entity.MVWorld;
 import jakarta.persistence.EntityManagerFactory;
 import org.jetbrains.annotations.NotNull;
@@ -78,6 +79,25 @@ public class MVWorldRepository extends AbstractCrudRepository<MVWorld, Long> {
      */
     public @NotNull CompletableFuture<List<MVWorld>> findAllAsync() {
         return query().listAsync();
+    }
+
+    /**
+     * Gives plot worlds without their own plot size or road width the given values. Values that are stored already
+     * stay, so each world gets them once.
+     *
+     * @param plotSize  the plot size that is valid for these worlds
+     * @param roadWidth the road width that is valid for these worlds
+     * @return a {@link CompletableFuture} with the number of worlds that got a value
+     */
+    public @NotNull CompletableFuture<Integer> storeMissingPlotGrid(int plotSize, int roadWidth) {
+        return CompletableFuture.supplyAsync(() -> executeInTransaction(em -> em.createQuery(
+                        "update MVWorld w set w.plotSizeOverride = coalesce(w.plotSizeOverride, :plotSize), "
+                                + "w.roadWidthOverride = coalesce(w.roadWidthOverride, :roadWidth) "
+                                + "where w.type = :type and (w.plotSizeOverride is null or w.roadWidthOverride is null)")
+                .setParameter("plotSize", plotSize)
+                .setParameter("roadWidth", roadWidth)
+                .setParameter("type", MVWorldType.PLOT)
+                .executeUpdate()), getExecutorService());
     }
 
     /**

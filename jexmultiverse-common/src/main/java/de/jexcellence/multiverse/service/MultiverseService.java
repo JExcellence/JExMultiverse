@@ -42,6 +42,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -224,11 +225,13 @@ public class MultiverseService implements MultiverseProvider {
         // Overrides only apply to PLOT worlds; clear them otherwise so the
         // entity faithfully represents how the world was generated. Non-PLOT
         // worlds (hub/spawn builds) paste the schematic once at spawn after
-        // creation, instead of per-plot via the generator.
+        // creation, instead of per-plot via the generator. A PLOT world always
+        // stores its grid, so a later change of config.yml cannot move its plots.
         final boolean isPlot = type == MVWorldType.PLOT;
+        final var defaults = worldFactory.plotConfig();
         final CreationSpec spec = new CreationSpec(name, environment, type,
-                isPlot ? plotSizeOverride : null,
-                isPlot ? roadWidthOverride : null,
+                isPlot ? Objects.requireNonNullElse(plotSizeOverride, defaults.plotSize()) : null,
+                isPlot ? Objects.requireNonNullElse(roadWidthOverride, defaults.roadWidth()) : null,
                 isPlot ? schematicName : null,
                 isPlot ? null : schematicName);
 
@@ -1552,6 +1555,7 @@ public class MultiverseService implements MultiverseProvider {
 
             // World not in database - create new record
             final var spawn = worldFactory.getDefaultSpawnForType(bukkitWorld, type);
+            final boolean isPlot = type == MVWorldType.PLOT;
             final var mvWorld = MVWorld.builder()
                     .identifier(worldName)
                     .type(type)
@@ -1559,6 +1563,8 @@ public class MultiverseService implements MultiverseProvider {
                     .spawnLocation(spawn)
                     .globalizedSpawn(false)
                     .pvpEnabled(true)
+                    .plotSizeOverride(isPlot ? worldFactory.plotConfig().plotSize() : null)
+                    .roadWidthOverride(isPlot ? worldFactory.plotConfig().roadWidth() : null)
                     .build();
 
             final var future = new CompletableFuture<Optional<MVWorldSnapshot>>();

@@ -5,11 +5,13 @@ import de.jexcellence.multiverse.generator.plot.PlotDecor;
 import de.jexcellence.multiverse.generator.plot.PlotLayer;
 import org.bukkit.Material;
 import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -103,6 +105,22 @@ public record PlotWorldConfig(
         return new PlotWorldConfig(dimensions, reader.read(section, "road-material", DEFAULT.roadMaterial),
                 walls, layers(section, reader), offset,
                 PlotDecor.load(section.getConfigurationSection("decor"), warnings));
+    }
+
+    /**
+     * Whether {@code config.yml} can be read. {@link #load} answers a broken file with the built-in values, which
+     * must not be stored for a world that was made with others.
+     *
+     * @param dataFolder the plugin data folder
+     * @return {@code false} if the file is missing or not valid YAML
+     */
+    public static boolean isReadable(@NotNull File dataFolder) {
+        try {
+            new YamlConfiguration().load(new File(dataFolder, "config.yml"));
+            return true;
+        } catch (IOException | InvalidConfigurationException e) {
+            return false;
+        }
     }
 
     /**
