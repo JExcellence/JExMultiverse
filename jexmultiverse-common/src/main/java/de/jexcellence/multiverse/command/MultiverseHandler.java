@@ -304,8 +304,10 @@ public final class MultiverseHandler {
                     if (opt.isPresent()) {
                         r18n().msg("multiverse.import_success").prefix()
                                 .with(KEY_WORLD_NAME, name)
-                                .with(KEY_ENVIRONMENT, MultiverseCards.enumWord(ChatPanels.viewer(sender), "env-", environment))
-                                .with("type", MultiverseCards.enumWord(ChatPanels.viewer(sender), "type-", worldType))
+                                .with(KEY_ENVIRONMENT, MultiverseCards.enumWord(ChatPanels.viewer(sender), "env-",
+                                        World.Environment.valueOf(opt.get().environment())))
+                                .with("type", MultiverseCards.enumWord(ChatPanels.viewer(sender), "type-",
+                                        opt.get().type()))
                                 .send(sender);
                     } else {
                         r18n().msg(failureKey(name, "multiverse.import_failed")).prefix().with(KEY_WORLD_NAME, name).send(sender);

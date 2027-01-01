@@ -66,6 +66,8 @@ class WorldRemovalTest {
         when(worlds.mayDelete(NAME, FOLDER)).thenReturn(true);
         when(worlds.unloadWorld(eq(NAME), anyBoolean(), anyBoolean())).thenReturn(true);
         when(worlds.loadWorld(row)).thenReturn(CompletableFuture.completedFuture(Optional.empty()));
+        when(worlds.moveAsideForDeletion(FOLDER)).thenReturn(CompletableFuture.completedFuture(null));
+        when(worlds.putBackDeleted(FOLDER)).thenReturn(CompletableFuture.completedFuture(null));
         when(worlds.deleteWorldFiles(NAME, FOLDER)).thenReturn(CompletableFuture.completedFuture(true));
         when(repository.deleteWithPlots(NAME)).thenReturn(CompletableFuture.completedFuture(1));
         service = new MultiverseService(new MultiverseEdition.PremiumEdition(), repository, worlds, logger, plugin, scheduler);

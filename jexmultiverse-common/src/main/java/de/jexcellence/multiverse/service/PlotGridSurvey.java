@@ -85,12 +85,17 @@ public final class PlotGridSurvey {
         var surveys = worldFactory.getAllCachedWorlds().stream()
                 .filter(world -> world.getType() == MVWorldType.PLOT
                         && (world.getPlotSizeOverride() == null || world.getRoadWidthOverride() == null))
-                .map(world -> survey(world).exceptionally(ex -> {
-                    logger.error("Failed to work out the plot grid of world '{}'", world.getIdentifier(), ex);
-                    return null;
-                }))
+                .map(this::storeMissingGrid)
                 .toArray(CompletableFuture[]::new);
         return CompletableFuture.allOf(surveys);
+    }
+
+    /** Surveys one open plot world without its own grid. Never fails. */
+    @NotNull CompletableFuture<Void> storeMissingGrid(@NotNull MVWorld world) {
+        return survey(world).exceptionally(ex -> {
+            logger.error("Failed to work out the plot grid of world '{}'", world.getIdentifier(), ex);
+            return null;
+        });
     }
 
     private @NotNull CompletableFuture<Void> survey(@NotNull MVWorld world) {
