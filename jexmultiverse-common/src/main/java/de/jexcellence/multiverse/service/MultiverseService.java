@@ -26,6 +26,7 @@ import de.jexcellence.multiverse.database.entity.MVWorld;
 import de.jexcellence.multiverse.database.repository.MVWorldRepository;
 import de.jexcellence.multiverse.event.EventDispatch;
 import de.jexcellence.multiverse.factory.WorldFactory;
+import de.jexcellence.multiverse.generator.plot.PlotGrid;
 import de.jexcellence.multiverse.util.RegionWork;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -722,6 +723,7 @@ public class MultiverseService implements MultiverseProvider {
             }
             var world = opened.get();
             worldFactory.cacheWorld(mvWorld);
+            storeGridInUse(mvWorld);
             // The row survived the reset, so its gamerules, time, weather and
             // difficulty have to be reapplied to the freshly generated world.
             worldFactory.applyWorldSettings(world, mvWorld);
@@ -738,6 +740,20 @@ public class MultiverseService implements MultiverseProvider {
             return null;
         }));
         return done;
+    }
+
+    /** A plot world without its own grid was just made with the one of config.yml, so that is its own now. */
+    private void storeGridInUse(@NotNull MVWorld world) {
+        if (world.getType() != MVWorldType.PLOT
+                || (world.getPlotSizeOverride() != null && world.getRoadWidthOverride() != null)) {
+            return;
+        }
+        var grid = new PlotGrid(worldFactory.effectivePlotSize(world), worldFactory.effectiveRoadWidth(world));
+        worldFactory.useGrid(world, grid);
+        repository.storePlotGrid(world.getIdentifier(), grid).exceptionally(ex -> {
+            logger.error("Failed to store the grid of world '{}'", world.getIdentifier(), ex);
+            return null;
+        });
     }
 
     // ── Clone ───────────────────────────────────────────────────────────────────
