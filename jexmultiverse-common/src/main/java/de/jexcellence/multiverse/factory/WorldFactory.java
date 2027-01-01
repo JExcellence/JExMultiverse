@@ -139,6 +139,9 @@ public class WorldFactory {
     /** Generator entry that older versions wrote to bukkit.yml for every world on Folia. */
     private static final String VOID_ENTRY = "JExMultiverse:void";
 
+    /** Note in the folder of a world whose reset failed, see {@link #markResetFailed}. */
+    private static final String RESET_FAILED = "reset-failed";
+
     private static final int DELETE_ATTEMPTS = 3;
     private static final long DELETE_RETRY_DELAY_MS = 1_000L;
 
@@ -1283,7 +1286,29 @@ public class WorldFactory {
 
     /** Undoes {@link #moveAside}. */
     public @NotNull CompletableFuture<Void> putBack(@NotNull Path folder) {
-        return move(asideOf(folder), folder, 1);
+        return move(asideOf(folder), folder, 1).thenRun(() -> deleteQuietly(folder.resolve(RESET_FAILED)));
+    }
+
+    /**
+     * Notes in the folder set aside that its world is not reset after all, so that the next start gives it back
+     * instead of finishing the reset. Never fails: without the note the owner is told to move the folder.
+     */
+    public @NotNull CompletableFuture<Void> markResetFailed(@NotNull Path folder) {
+        return CompletableFuture.runAsync(() -> {
+            try {
+                Files.writeString(asideOf(folder).resolve(RESET_FAILED), "");
+            } catch (IOException e) {
+                logger.error("The reset failed and {} cannot be marked ({}). If it is still there, rename it to {} before "
+                                + "the next start, which would finish the reset otherwise", asideOf(folder),
+                        e.getMessage(), folder);
+            }
+        });
+    }
+
+    /** Whether the old folder of a world lies aside after a failed reset. Call on the main / global region thread. */
+    public boolean isResetFailed(@NotNull String name) {
+        return isResetUnfinished(name)
+                && Files.exists(asideOf(resolveWorldFolder(name)).resolve(RESET_FAILED));
     }
 
     /** Deletes the old folder of a world whose reset is done. Call on the main / global region thread. */

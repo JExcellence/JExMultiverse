@@ -662,9 +662,13 @@ public class MultiverseService implements MultiverseProvider {
                 });
     }
 
-    /** Deletes the plots of a reset world. When that fails, its old folder comes back. */
+    /**
+     * Deletes the plots of a reset world. When that fails, its old folder comes back: now, or at the next start when
+     * it cannot be moved now.
+     */
     private @NotNull CompletableFuture<Integer> purgeOrPutBack(@NotNull String identifier, @NotNull Path folder) {
-        return cascadeDeletePlots(identifier).exceptionallyCompose(ex -> worldFactory.putBack(folder)
+        return cascadeDeletePlots(identifier).exceptionallyCompose(ex -> worldFactory.markResetFailed(folder)
+                .thenCompose(v -> worldFactory.putBack(folder))
                 .thenCompose(v -> CompletableFuture.failedFuture(ex)));
     }
 
@@ -676,10 +680,25 @@ public class MultiverseService implements MultiverseProvider {
         var done = new CompletableFuture<Void>();
         scheduler.runSync(() -> CompletableFuture.allOf(worldFactory.getKnownWorlds().stream()
                 .map(world -> worldFactory.isResetUnfinished(world.getIdentifier())
-                        ? finishReset(world)
+                        ? openRow(world)
                         : worldFactory.deleteAside(world.getIdentifier()))
                 .toArray(CompletableFuture[]::new)).whenComplete((v, failure) -> done.complete(null)));
         return done;
+    }
+
+    private @NotNull CompletableFuture<Optional<World>> takeBackReset(@NotNull MVWorld row) {
+        logger.warn("The reset of world '{}' had failed - its old folder comes back", row.getIdentifier());
+        var opened = new CompletableFuture<Optional<World>>();
+        worldFactory.putBack(worldFactory.resolveWorldFolder(row.getIdentifier()))
+                .thenRun(() -> scheduler.runSync(() -> worldFactory.loadWorld(row).whenComplete((world, failure) ->
+                        opened.complete(failure == null ? world : Optional.empty()))))
+                .exceptionally(ex -> {
+                    logger.error("The old folder of world '{}' cannot be moved back: {}", row.getIdentifier(),
+                            rootMessage(ex));
+                    opened.complete(Optional.empty());
+                    return null;
+                });
+        return opened;
     }
 
     private @NotNull CompletableFuture<Boolean> finishReset(@NotNull MVWorld world) {
@@ -692,8 +711,14 @@ public class MultiverseService implements MultiverseProvider {
                 });
     }
 
-    /** Opens a stored world, or finishes its reset first. Call on the main / global region thread. */
+    /**
+     * Opens a stored world. A reset that was broken off is finished first, and one that failed is taken back. Call on
+     * the main / global region thread.
+     */
     private @NotNull CompletableFuture<Optional<World>> openRow(@NotNull MVWorld row) {
+        if (worldFactory.isResetFailed(row.getIdentifier())) {
+            return takeBackReset(row);
+        }
         return worldFactory.isResetUnfinished(row.getIdentifier())
                 ? finishReset(row).thenApply(done -> worldFactory.getBukkitWorld(row.getIdentifier()))
                 : worldFactory.loadWorld(row);
