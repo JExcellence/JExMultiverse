@@ -32,6 +32,7 @@ import de.jexcellence.multiverse.database.repository.PlotMemberRepository;
 import de.jexcellence.multiverse.database.repository.PlotRepository;
 import de.jexcellence.multiverse.listener.PlotFlagListener;
 import de.jexcellence.multiverse.listener.PlotProtectionListener;
+import de.jexcellence.multiverse.listener.PlotRoadListener;
 import de.jexcellence.multiverse.listener.WorldProtectionListener;
 import de.jexcellence.multiverse.listener.SelectionWandListener;
 import de.jexcellence.multiverse.service.PlotService;
@@ -442,6 +443,7 @@ public abstract class JExMultiverse {
         pm.registerEvents(new GensPanelOpener(), plugin);
         pm.registerEvents(new PlotProtectionListener(plotService, multiverseService), plugin);
         pm.registerEvents(new PlotFlagListener(plotService), plugin);
+        pm.registerEvents(new PlotRoadListener(plotService), plugin);
         pm.registerEvents(new SelectionWandListener(selectionService), plugin);
         pm.registerEvents(multiverseService.buildMode(), plugin);
         pm.registerEvents(new WorldProtectionListener(

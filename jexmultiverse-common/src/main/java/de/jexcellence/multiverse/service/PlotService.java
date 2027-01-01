@@ -17,6 +17,7 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.World;
+import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -262,6 +263,35 @@ public class PlotService {
     public boolean isPlotWorld(@NotNull Location location) {
         var world = location.getWorld();
         return world != null && multiverseService.isPlotWorld(world.getName());
+    }
+
+    /** Whether explosions must leave the blocks at the location alone: on roads, and on plots that do not allow them. */
+    public boolean isSafeFromExplosions(@NotNull Location location) {
+        return getPlotAt(location).map(plot -> !getFlag(plot, PlotFlag.EXPLOSION))
+                .orElseGet(() -> multiverseService.isRoadOrBorder(location));
+    }
+
+    /**
+     * Whether a block belongs to what this plugin lays on roads: the road itself and the plot borders on it. The
+     * strip between merged plots and everything above the borders do not belong to it.
+     */
+    public boolean isRoadStructure(@NotNull Block block) {
+        var location = block.getLocation();
+        var config = worldFactory.plotConfig();
+        return isPlotWorld(location) && block.getY() <= config.plotHeight() + config.wallHeight()
+                && multiverseService.isRoadOrBorder(location) && !isMergedStrip(location);
+    }
+
+    private boolean isMergedStrip(@NotNull Location location) {
+        int road = worldFactory.getCachedWorld(location.getWorld().getName())
+                .map(worldFactory::effectiveRoadWidth).orElse(0);
+        return joinsGroup(location, road, 0) || joinsGroup(location, 0, road);
+    }
+
+    private boolean joinsGroup(@NotNull Location location, int dx, int dz) {
+        var before = getPlotAt(location.clone().subtract(dx, 0, dz)).map(Plot::getMergedGroupIdString);
+        return before.isPresent()
+                && before.equals(getPlotAt(location.clone().add(dx, 0, dz)).map(Plot::getMergedGroupIdString));
     }
 
     /**

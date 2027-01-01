@@ -30,9 +30,9 @@ import org.jetbrains.annotations.NotNull;
  *       hostile mobs (creatures inheriting {@link org.bukkit.entity.Monster})
  *       inside plots that disabled the flag. Players, ambient, and animals
  *       are unaffected.</li>
- *   <li>{@link PlotFlag#EXPLOSION} → strips blocks inside no-explosion plots
+ *   <li>{@link PlotFlag#EXPLOSION} → strips roads, borders and blocks inside no-explosion plots
  *       from the affected lists of {@link EntityExplodeEvent} and
- *       {@link BlockExplodeEvent}. Other plots / non-plot terrain in the
+ *       {@link BlockExplodeEvent}. Other plots / unclaimed plots in the
  *       same explosion still take damage.</li>
  *   <li>{@link PlotFlag#FIRE_SPREAD} → cancels {@link BlockSpreadEvent} when
  *       the source is fire and the target is in a no-fire plot. Also blocks
@@ -83,26 +83,20 @@ public class PlotFlagListener implements Listener {
 
     // ── Explosions ──────────────────────────────────────────────────────────────
 
-    /** Strips blocks inside no-explosion plots from entity explosion block lists. */
+    /** Strips roads, borders and blocks inside no-explosion plots from entity explosion block lists. */
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onEntityExplode(@NotNull EntityExplodeEvent event) {
         // One world check for the whole blast instead of one per block: a large
         // chain explosion can carry thousands of blocks.
         if (!plots.isPlotWorld(event.getLocation())) return;
-        event.blockList().removeIf(block -> {
-            var plot = plots.getPlotAt(block.getLocation()).orElse(null);
-            return plot != null && !plots.getFlag(plot, PlotFlag.EXPLOSION);
-        });
+        event.blockList().removeIf(block -> plots.isSafeFromExplosions(block.getLocation()));
     }
 
-    /** Strips blocks inside no-explosion plots from block explosion block lists. */
+    /** Strips roads, borders and blocks inside no-explosion plots from block explosion block lists. */
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onBlockExplode(@NotNull BlockExplodeEvent event) {
         if (!plots.isPlotWorld(event.getBlock().getLocation())) return;
-        event.blockList().removeIf(block -> {
-            var plot = plots.getPlotAt(block.getLocation()).orElse(null);
-            return plot != null && !plots.getFlag(plot, PlotFlag.EXPLOSION);
-        });
+        event.blockList().removeIf(block -> plots.isSafeFromExplosions(block.getLocation()));
     }
 
     // ── Fire spread / burn ──────────────────────────────────────────────────────
