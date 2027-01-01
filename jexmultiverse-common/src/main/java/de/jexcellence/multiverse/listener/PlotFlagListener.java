@@ -4,8 +4,10 @@ import de.jexcellence.multiverse.service.PlotFlag;
 import de.jexcellence.multiverse.service.PlotService;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
+import org.bukkit.damage.DamageSource;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Mob;
+import org.bukkit.entity.Vehicle;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -21,6 +23,9 @@ import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.hanging.HangingBreakEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
+import org.bukkit.event.vehicle.VehicleDamageEvent;
+import org.bukkit.event.vehicle.VehicleDestroyEvent;
+import org.bukkit.tag.DamageTypeTags;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -119,6 +124,23 @@ public class PlotFlagListener implements Listener {
                 && plots.isSafeFromExplosions(event.getEntity().getLocation())) {
             event.setCancelled(true);
         }
+    }
+
+    /** Keeps explosions from hurting vehicles where they must leave blocks alone, whoever or whatever lit them. */
+    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
+    public void onVehicleExplosionDamage(@NotNull VehicleDamageEvent event) {
+        event.setCancelled(isForbiddenExplosion(event.getDamageSource(), event.getVehicle()));
+    }
+
+    /** Like {@link #onVehicleExplosionDamage}, for vehicles that an explosion destroys at once. */
+    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
+    public void onVehicleExplode(@NotNull VehicleDestroyEvent event) {
+        event.setCancelled(isForbiddenExplosion(event.getDamageSource(), event.getVehicle()));
+    }
+
+    private boolean isForbiddenExplosion(@NotNull DamageSource source, @NotNull Vehicle vehicle) {
+        return DamageTypeTags.IS_EXPLOSION.isTagged(source.getDamageType())
+                && plots.isSafeFromExplosions(vehicle.getLocation());
     }
 
     // ── Fire spread / burn ──────────────────────────────────────────────────────
