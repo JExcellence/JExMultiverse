@@ -112,16 +112,18 @@ public class MVWorldRepository extends AbstractCrudRepository<MVWorld, Long> {
     }
 
     /**
-     * Deletes a world by its identifier asynchronously.
+     * Deletes a world with all its plots, their members and their flags, in one transaction: all of it or nothing.
      *
      * @param identifier the unique identifier of the world to delete
-     * @return a {@link CompletableFuture} resolving to {@code true} if deleted, {@code false} if not found
+     * @return a {@link CompletableFuture} with the number of deleted plots, failed when nothing was deleted
      */
-    public @NotNull CompletableFuture<Boolean> deleteByIdentifier(@NotNull String identifier) {
-        return findByIdentifierAsync(identifier)
-                .thenCompose(opt -> opt
-                        .map(world -> deleteAsync(world.getId()).thenApply(v -> true))
-                        .orElseGet(() -> CompletableFuture.completedFuture(false)));
+    public @NotNull CompletableFuture<Integer> deleteWithPlots(@NotNull String identifier) {
+        return CompletableFuture.supplyAsync(() -> executeInTransaction(em -> {
+            int plots = PlotRepository.deletePlots(em, identifier);
+            em.createQuery("delete from MVWorld w where w.identifier = :identifier")
+                    .setParameter("identifier", identifier).executeUpdate();
+            return plots;
+        }), getExecutorService());
     }
 
     /**

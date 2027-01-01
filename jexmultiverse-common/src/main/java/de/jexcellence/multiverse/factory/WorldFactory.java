@@ -1189,12 +1189,39 @@ public class WorldFactory {
             logger.debug("World folder {} does not exist, nothing to delete", folder);
             return CompletableFuture.completedFuture(true);
         }
-        var fileName = folder.getFileName();
-        if (fileName == null || !fileName.toString().equalsIgnoreCase(worldName) || !looksLikeWorldFolder(folder)) {
-            logger.warn("Refusing to delete {} for world '{}': not a world folder of that name", folder, worldName);
+        if (isEmptyFolder(folder)) {
+            logger.info("World folder {} is empty and stays, for example because a disk is mounted there", folder);
+            return CompletableFuture.completedFuture(true);
+        }
+        if (!isOwnFolder(worldName, folder)) {
             return CompletableFuture.completedFuture(false);
         }
         return deleteAttempt(worldName, folder, 1);
+    }
+
+    /**
+     * Whether the folder can go with the world: it is gone or empty, or it is the world's own folder. Logs the
+     * refusal. Ask this before anything of the world is deleted.
+     */
+    public boolean mayDelete(@NotNull String worldName, @NotNull Path folder) {
+        return !Files.exists(folder) || isEmptyFolder(folder) || isOwnFolder(worldName, folder);
+    }
+
+    private boolean isOwnFolder(@NotNull String worldName, @NotNull Path folder) {
+        var fileName = folder.getFileName();
+        if (fileName != null && fileName.toString().equalsIgnoreCase(worldName) && looksLikeWorldFolder(folder)) {
+            return true;
+        }
+        logger.warn("Refusing to delete {} for world '{}': not a world folder of that name", folder, worldName);
+        return false;
+    }
+
+    private static boolean isEmptyFolder(@NotNull Path folder) {
+        try (var entries = Files.list(folder)) {
+            return entries.findAny().isEmpty();
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     private static boolean looksLikeWorldFolder(@NotNull Path folder) {

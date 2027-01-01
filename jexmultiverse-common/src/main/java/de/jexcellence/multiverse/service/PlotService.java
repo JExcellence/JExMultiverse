@@ -609,10 +609,7 @@ public class PlotService {
      * the plot itself - and removes the plot from the in-memory caches.
      * Does NOT touch the world (no wall repaint).
      *
-     * <p>Used as the shared core for {@link #unclaim(Plot)} (which adds wall
-     * ops) and {@link #deletePlotsInWorld(String)} (which runs while the
-     * world is in the process of being deleted, so wall ops would target a
-     * world about to vanish).
+     * <p>The core of {@link #unclaim(Plot)}, which adds the wall ops.
      */
     private @NotNull CompletableFuture<Boolean> purgePlotRows(@NotNull Plot plot) {
         return members.findByPlotAsync(plot.getId()).thenCompose(memberList -> {
@@ -697,27 +694,20 @@ public class PlotService {
     }
 
     /**
-     * Cascade-deletes every plot row for a given world (members + flags
-     * included). Used by {@link MultiverseService#deleteWorld(String)} so
-     * deleting a world doesn't leave orphan plot rows pointing at it.
+     * Deletes every plot row of a given world, members and flags included. When it fails, nothing is deleted
+     * and the plots stay known.
      */
     public @NotNull CompletableFuture<Integer> deletePlotsInWorld(@NotNull String worldName) {
-        var doomed = new ArrayList<Plot>();
-        for (var p : byId.values()) {
-            if (p.getWorldName().equals(worldName)) doomed.add(p);
-        }
-        if (doomed.isEmpty()) return CompletableFuture.completedFuture(0);
+        return plots.deleteInWorld(worldName).thenApply(purged -> {
+            forgetPlotsInWorld(worldName);
+            return purged;
+        });
+    }
 
-        final int purged = doomed.size();
-        logger.info("Cascade-deleting {} plot row(s) for world '{}'", purged, worldName);
-        CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
-        for (var plot : doomed) {
-            // purgePlotRows skips wall ops - the world is about to be deleted or
-            // regenerated, so there's no point trying to repaint anything in it.
-            chain = chain.thenCompose(v -> purgePlotRows(plot).thenApply(ok -> null));
-            uncachePlot(plot);
-        }
-        return chain.thenApply(v -> purged);
+    /** Drops the plots of a world whose rows are gone from the cache. */
+    public void forgetPlotsInWorld(@NotNull String worldName) {
+        byId.values().stream().filter(plot -> plot.getWorldName().equals(worldName)).toList()
+                .forEach(this::uncachePlot);
     }
 
     // ── Merging ─────────────────────────────────────────────────────────────────

@@ -477,10 +477,9 @@ public class MultiverseService implements MultiverseProvider {
         // ORDER MATTERS: nothing is removed before the server has unloaded the world, because
         // it can refuse: always for the main world, and when players or a plugin hold it.
         //   1. Unload the Bukkit world on the main thread.
-        //   2. Cascade-delete the plot rows in this world (otherwise they're
-        //      orphaned + the protection listener gets confused on restart).
-        //   3. Delete the MVWorld DB row.
-        //   4. THEN walk the world folder and delete the files.
+        //   2. Delete the plot rows and the MVWorld row in one transaction. When that
+        //      fails, the world is opened again as it was.
+        //   3. THEN walk the world folder and delete the files.
         // Snapshot up front: by the time the post-event fires the row is gone, and a
         // listener still wants to know what was deleted. Also the last point at which
         // a listener can veto, before plots cascade.
@@ -509,22 +508,25 @@ public class MultiverseService implements MultiverseProvider {
     private @NotNull CompletableFuture<Boolean> startDeletion(
             @NotNull final String identifier,
             @Nullable final MVWorldSnapshot snapshot) {
+        final boolean wasOpen = worldFactory.isWorldLoaded(identifier);
         return unloadForRemoval(identifier)
                 .thenCompose(folder -> folder.isEmpty()
                         ? CompletableFuture.completedFuture(false)
                         : deleteUnloaded(identifier, snapshot, folder.get()))
-                .exceptionally(ex -> {
+                .exceptionallyCompose(ex -> {
                     logger.error("Failed to delete world '{}': {}", identifier, rootMessage(ex));
-                    return false;
+                    return wasOpen ? reopen(identifier) : CompletableFuture.completedFuture(false);
                 });
     }
 
     private @NotNull CompletableFuture<Boolean> deleteUnloaded(@NotNull String identifier,
                                                                @Nullable MVWorldSnapshot snapshot,
                                                                @NotNull Path folder) {
-        return cascadeDeletePlots(identifier)
-                .thenCompose(v -> repository.deleteByIdentifier(identifier))
-                .thenCompose(v -> {
+        return repository.deleteWithPlots(identifier)
+                .thenCompose(plots -> {
+                    if (plotService != null) {
+                        plotService.forgetPlotsInWorld(identifier);
+                    }
                     worldFactory.invalidateCache(identifier);
                     return worldFactory.deleteWorldFiles(identifier, folder);
                 })
@@ -540,22 +542,27 @@ public class MultiverseService implements MultiverseProvider {
     }
 
     /**
-     * Resolves the world's folder and unloads it without saving, on the main / global
+     * Resolves and checks the world's folder and unloads the world, on the main / global
      * region thread. The folder is resolved before the unload, while the loaded world can
-     * still report exactly where it lives.
+     * still report exactly where it lives. Saves, because a failed deletion opens the world again.
      *
      * <p>Unload events are not fired: deleting and resetting are announced, and can be
      * vetoed, through their own events.
      *
      * @param identifier the world identifier
-     * @return a future with the folder to delete, or empty when the world would not unload
+     * @return a future with the folder to delete, or empty when the folder is not the world's or the
+     *         world would not unload
      */
     private @NotNull CompletableFuture<Optional<Path>> unloadForRemoval(@NotNull String identifier) {
         var result = new CompletableFuture<Optional<Path>>();
         scheduler.runSync(() -> {
             try {
                 var folder = worldFactory.resolveWorldFolder(identifier);
-                if (worldFactory.unloadWorld(identifier, false, false)) {
+                if (!worldFactory.mayDelete(identifier, folder)) {
+                    result.complete(Optional.empty());
+                    return;
+                }
+                if (worldFactory.unloadWorld(identifier, true, false)) {
                     result.complete(Optional.of(folder));
                     return;
                 }
@@ -569,10 +576,20 @@ public class MultiverseService implements MultiverseProvider {
         return result;
     }
 
+    /** Opens a world again that was unloaded for a removal that failed. Completes with {@code false}. */
+    private @NotNull CompletableFuture<Boolean> reopen(@NotNull String identifier) {
+        var done = new CompletableFuture<Boolean>();
+        scheduler.runSync(() -> worldFactory.getKnownWorld(identifier)
+                .map(worldFactory::loadWorld)
+                .orElseGet(() -> CompletableFuture.completedFuture(Optional.empty()))
+                .whenComplete((opened, failure) -> done.complete(false)));
+        return done;
+    }
+
     /**
-     * Hook for cascade-deleting plot rows when a world is deleted. Wired up
+     * Hook for cascade-deleting plot rows when a world is reset. Wired up
      * post-construction by {@link #attachPlotService(PlotService)}; called
-     * after the world is unloaded and before the MVWorld row itself is deleted.
+     * after the world is unloaded.
      */
     private @NotNull CompletableFuture<Integer> cascadeDeletePlots(@NotNull String worldIdentifier) {
         if (plotService == null) return CompletableFuture.completedFuture(0);
