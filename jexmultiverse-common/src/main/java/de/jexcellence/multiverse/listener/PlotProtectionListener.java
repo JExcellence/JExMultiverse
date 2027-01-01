@@ -6,16 +6,21 @@ import de.jexcellence.multiverse.service.PlotFlag;
 import de.jexcellence.multiverse.service.PlotService;
 import de.jexcellence.multiverse.database.entity.Plot;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.entity.AbstractVillager;
+import org.bukkit.entity.AreaEffectCloud;
 import org.bukkit.entity.ArmorStand;
+import org.bukkit.entity.Boat;
 import org.bukkit.entity.Enemy;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Hanging;
 import org.bukkit.entity.Mob;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
+import org.bukkit.entity.TNTPrimed;
 import org.bukkit.entity.Tameable;
 import org.bukkit.entity.Vehicle;
+import org.bukkit.entity.minecart.RideableMinecart;
 import org.bukkit.event.Cancellable;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -31,6 +36,7 @@ import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.vehicle.VehicleDamageEvent;
+import org.bukkit.inventory.EquipmentSlot;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -120,26 +126,33 @@ public class PlotProtectionListener implements Listener {
     /** Cancels hits on protected entities by players who lack build rights where the entity is. */
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onEntityDamage(@NotNull EntityDamageByEntityEvent event) {
-        denyOnEntity(event, attackerFrom(event.getDamager()), event.getEntity());
+        var attacker = playerBehind(event.getDamager());
+        if (!isSelfDefence(attacker, event.getEntity())) {
+            denyOnEntity(event, attacker, event.getEntity());
+        }
     }
 
     /** Cancels hits on boats and minecarts by players who lack build rights where the vehicle is. */
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onVehicleDamage(@NotNull VehicleDamageEvent event) {
-        denyOnEntity(event, attackerFrom(event.getAttacker()), event.getVehicle());
+        denyOnEntity(event, playerBehind(event.getAttacker()), event.getVehicle());
     }
 
     /** Cancels the removal of item frames, paintings and leads by players who lack build rights there. */
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onHangingBreak(@NotNull HangingBreakByEntityEvent event) {
-        denyOnEntity(event, attackerFrom(event.getRemover()), event.getEntity());
+        denyOnEntity(event, playerBehind(event.getRemover()), event.getEntity());
     }
 
-    /** Cancels the use of protected entities by players who lack build rights there. Trading stays open to all. */
+    /**
+     * Cancels the use of protected entities by players who lack build rights there. Trading stays open to all,
+     * and so does getting into boats, minecarts and onto wild mounts where no plot is claimed.
+     */
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onInteractEntity(@NotNull PlayerInteractEntityEvent event) {
         var entity = event.getRightClicked();
-        if (!(entity instanceof AbstractVillager) && !(entity instanceof ArmorStand)) {
+        if (!(entity instanceof AbstractVillager) && !(entity instanceof ArmorStand)
+                && !isMounting(event.getPlayer(), event.getHand(), entity)) {
             denyOnEntity(event, event.getPlayer(), entity);
         }
     }
@@ -156,11 +169,33 @@ public class PlotProtectionListener implements Listener {
         }
     }
 
+    /** Hitting an animal that is after the player, where no plot is claimed. */
+    private boolean isSelfDefence(@Nullable Player player, @NotNull Entity entity) {
+        return player != null && entity instanceof Mob mob && player.equals(mob.getTarget())
+                && plots.getPlotAt(entity.getLocation()).isEmpty();
+    }
+
+    private boolean isMounting(@NotNull Player player, @NotNull EquipmentSlot hand, @NotNull Entity entity) {
+        var item = player.getInventory().getItem(hand);
+        if (player.isSneaking() || item.getType() == Material.LEAD || item.getType() == Material.NAME_TAG
+                || plots.getPlotAt(entity.getLocation()).isPresent()) {
+            return false;
+        }
+        boolean wildMount = entity instanceof Vehicle && entity instanceof Mob && item.isEmpty()
+                && !(entity instanceof Tameable mount && mount.isTamed());
+        return entity instanceof Boat || entity instanceof RideableMinecart || wildMount;
+    }
+
     /** Monsters stay fair game, other plugins' displays and hitboxes stay usable, and pets obey their owner. */
     private static boolean isProtected(@NotNull Entity entity, @NotNull Player player) {
         if (entity instanceof Tameable pet && player.getUniqueId().equals(pet.getOwnerUniqueId())) {
             return false;
         }
+        return isProperty(entity);
+    }
+
+    /** Frames, armour stands, vehicles and peaceful mobs: what belongs to a place and not to a fight. */
+    static boolean isProperty(@NotNull Entity entity) {
         return entity instanceof Hanging || entity instanceof ArmorStand || entity instanceof Vehicle
                 || (entity instanceof Mob && !(entity instanceof Enemy));
     }
@@ -262,6 +297,17 @@ public class PlotProtectionListener implements Listener {
             return shooter;
         }
         return null;
+    }
+
+    /** Like {@link #attackerFrom}, and also who lit the TNT, threw the lingering potion or owns the pet. */
+    private static @Nullable Player playerBehind(@Nullable Entity damager) {
+        var source = switch (damager) {
+            case TNTPrimed tnt -> tnt.getSource();
+            case AreaEffectCloud cloud -> cloud.getSource();
+            case Tameable pet -> pet.getOwner();
+            case null, default -> null;
+        };
+        return source instanceof Player player ? player : attackerFrom(damager);
     }
 
     private void warnDenied(@NotNull Player player, @NotNull String key,

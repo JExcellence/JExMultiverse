@@ -4,8 +4,6 @@ import de.jexcellence.multiverse.service.PlotFlag;
 import de.jexcellence.multiverse.service.PlotService;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
-import org.bukkit.entity.ArmorStand;
-import org.bukkit.entity.Hanging;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Mob;
 import org.bukkit.event.EventHandler;
@@ -112,12 +110,12 @@ public class PlotFlagListener implements Listener {
         }
     }
 
-    /** Keeps explosions from breaking armour stands and emptying frames where they must leave blocks alone. */
+    /** Keeps explosions from hurting frames, armour stands and peaceful mobs where they must leave blocks alone. */
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onExplosionDamage(@NotNull EntityDamageEvent event) {
         var explosion = event.getCause() == EntityDamageEvent.DamageCause.ENTITY_EXPLOSION
                 || event.getCause() == EntityDamageEvent.DamageCause.BLOCK_EXPLOSION;
-        if (explosion && (event.getEntity() instanceof Hanging || event.getEntity() instanceof ArmorStand)
+        if (explosion && PlotProtectionListener.isProperty(event.getEntity())
                 && plots.isSafeFromExplosions(event.getEntity().getLocation())) {
             event.setCancelled(true);
         }

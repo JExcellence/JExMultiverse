@@ -795,7 +795,7 @@ public class PlotService {
         var chain = buildMergeUpdateChain(groupA, groupB, groupId);
 
         return chain.thenApply(v -> {
-            applyMergeVisuals(plot, neighbor);
+            applyMergeVisuals(plot, groupA, groupB);
             logger.info("Player {} merged plots {} ↔ {}", actor.getName(),
                     coordOf(plot), coordOf(neighbor));
             return MergeResult.OK;
@@ -828,15 +828,15 @@ public class PlotService {
         return chain;
     }
 
-    private void applyMergeVisuals(@NotNull Plot plot, @NotNull Plot neighbor) {
+    /** Opens every road between two joined groups, as two rows of plots can meet along more than one. */
+    private void applyMergeVisuals(@NotNull Plot plot, @NotNull List<Plot> groupA, @NotNull List<Plot> groupB) {
         var bukkitWorld = Bukkit.getWorld(plot.getWorldName());
         var mvWorld = worldFactory.getCachedWorld(plot.getWorldName()).orElse(null);
         if (bukkitWorld == null || mvWorld == null) return;
         int plotSize = worldFactory.effectivePlotSize(mvWorld);
         int roadWidth = worldFactory.effectiveRoadWidth(mvWorld);
-        paint(bukkitWorld, plot, edits ->
-                PlotMergeOps.applyMerge(edits, plot, neighbor, plotSize, roadWidth,
-                        worldFactory.plotConfig()));
+        paint(bukkitWorld, plot, edits -> groupA.forEach(one -> groupB.forEach(other ->
+                PlotMergeOps.applyMerge(edits, one, other, plotSize, roadWidth, worldFactory.plotConfig()))));
     }
 
     /**
