@@ -273,13 +273,14 @@ public class PlotService {
 
     /**
      * Whether a block belongs to what this plugin lays on roads: the road itself and the plot borders on it. The
-     * strip between merged plots and everything above the borders do not belong to it.
+     * strip between merged plots, once it is plot ground, and everything above the borders do not belong to it.
      */
     public boolean isRoadStructure(@NotNull Block block) {
         var location = block.getLocation();
         var config = worldFactory.plotConfig();
         return isPlotWorld(location) && block.getY() <= config.plotHeight() + config.wallHeight()
-                && multiverseService.isRoadOrBorder(location) && !isMergedStrip(location);
+                && multiverseService.isRoadOrBorder(location) && !(isMergedStrip(location) && !config.roadSurfaces()
+                        .contains(block.getWorld().getType(block.getX(), config.plotHeight(), block.getZ())));
     }
 
     private boolean isMergedStrip(@NotNull Location location) {
