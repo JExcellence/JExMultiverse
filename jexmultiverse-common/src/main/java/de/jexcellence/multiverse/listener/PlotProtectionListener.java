@@ -176,12 +176,12 @@ public class PlotProtectionListener implements Listener {
     }
 
     private boolean isMounting(@NotNull Player player, @NotNull EquipmentSlot hand, @NotNull Entity entity) {
-        var item = player.getInventory().getItem(hand);
-        if (player.isSneaking() || item.getType() == Material.LEAD || item.getType() == Material.NAME_TAG
+        var item = player.getInventory().getItem(hand).getType();
+        if (player.isSneaking() || item == Material.LEAD || item == Material.NAME_TAG || item == Material.SHEARS
                 || plots.getPlotAt(entity.getLocation()).isPresent()) {
             return false;
         }
-        boolean wildMount = entity instanceof Vehicle && entity instanceof Mob && item.isEmpty()
+        boolean wildMount = entity instanceof Vehicle && entity instanceof Mob
                 && !(entity instanceof Tameable mount && mount.isTamed());
         return entity instanceof Boat || entity instanceof RideableMinecart || wildMount;
     }
