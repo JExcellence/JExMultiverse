@@ -32,6 +32,7 @@ import org.bukkit.event.hanging.HangingBreakByEntityEvent;
 import org.bukkit.event.player.PlayerArmorStandManipulateEvent;
 import org.bukkit.event.player.PlayerBucketEmptyEvent;
 import org.bukkit.event.player.PlayerBucketFillEvent;
+import org.bukkit.event.player.PlayerFishEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -154,6 +155,14 @@ public class PlotProtectionListener implements Listener {
         if (!(entity instanceof AbstractVillager) && !(entity instanceof ArmorStand)
                 && !isMounting(event.getPlayer(), event.getHand(), entity)) {
             denyOnEntity(event, event.getPlayer(), entity);
+        }
+    }
+
+    /** Cancels pulling protected entities with a fishing rod by players who lack build rights where the entity is. */
+    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
+    public void onFish(@NotNull PlayerFishEvent event) {
+        if (event.getState() == PlayerFishEvent.State.CAUGHT_ENTITY && event.getCaught() != null) {
+            denyOnEntity(event, event.getPlayer(), event.getCaught());
         }
     }
 
