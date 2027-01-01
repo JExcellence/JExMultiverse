@@ -43,6 +43,7 @@ multiverse:
   loading_world: "<#FB923C>▸</#FB923C> <#94A3B8>Loading <#F1F5F9>{world_name}</#F1F5F9>.</#94A3B8>"
   load_success: "<#4ADE80>[OK]</#4ADE80> <#94A3B8><#F1F5F9>{world_name}</#F1F5F9> is loaded.</#94A3B8>"
   load_failed: "<#F87171>[X]</#F87171> <#94A3B8><#F1F5F9>{world_name}</#F1F5F9> could not be loaded. Check the console.</#94A3B8>"
+  world_folder_missing: "<#F87171>[X]</#F87171> <#94A3B8>The folder of <#F1F5F9>{world_name}</#F1F5F9> is missing. Nothing was created, settings and plots are kept. Put the folder back and use <#FB923C>/mv load {world_name}</#FB923C>, or give the world up with <#FB923C>/mv delete {world_name}</#FB923C>.</#94A3B8>"
   unload:
     not_loaded: "<#FBBF24>[!]</#FBBF24> <#94A3B8><#F1F5F9>{world_name}</#F1F5F9> is not loaded.</#94A3B8>"
     success: "<#4ADE80>[OK]</#4ADE80> <#94A3B8><#F1F5F9>{world_name}</#F1F5F9> is unloaded. Its files and settings stay.</#94A3B8>"

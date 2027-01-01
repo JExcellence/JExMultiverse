@@ -260,7 +260,7 @@ public final class MultiverseHandler {
                                     opt.get().getType()))
                             .send(sender);
                 } else {
-                    r18n().msg("multiverse.create_failed").prefix()
+                    r18n().msg(failureKey(name, "multiverse.create_failed")).prefix()
                             .with(KEY_WORLD_NAME, name)
                             .send(sender);
                 }
@@ -308,7 +308,7 @@ public final class MultiverseHandler {
                                 .with("type", MultiverseCards.enumWord(ChatPanels.viewer(sender), "type-", worldType))
                                 .send(sender);
                     } else {
-                        r18n().msg("multiverse.import_failed").prefix().with(KEY_WORLD_NAME, name).send(sender);
+                        r18n().msg(failureKey(name, "multiverse.import_failed")).prefix().with(KEY_WORLD_NAME, name).send(sender);
                     }
                 })).exceptionally(ex -> {
                     PlatformScheduler.of(plugin).runSync(() ->
@@ -477,6 +477,12 @@ public final class MultiverseHandler {
         return true;
     }
 
+    /** The text that says what to do when a managed world did not open because its folder is gone. */
+    private @NotNull String failureKey(@NotNull String identifier, @NotNull String otherwise) {
+        return worldFactory.getKnownWorld(identifier).isPresent() && worldFactory.isFolderMissing(identifier)
+                ? "multiverse.world_folder_missing" : otherwise;
+    }
+
     /** Tells the sender that a world has to be loaded before it can be changed. */
     private boolean refusedWhileClosed(@NotNull CommandSender sender, @NotNull String identifier) {
         if (worldFactory.isWorldLoaded(identifier)) {
@@ -582,7 +588,7 @@ public final class MultiverseHandler {
                         .with(KEY_WORLD_NAME, world.getIdentifier())
                         .send(sender);
             } else {
-                r18n().msg("multiverse.load_failed").prefix()
+                r18n().msg(failureKey(world.getIdentifier(), "multiverse.load_failed")).prefix()
                         .with(KEY_WORLD_NAME, world.getIdentifier())
                         .send(sender);
             }

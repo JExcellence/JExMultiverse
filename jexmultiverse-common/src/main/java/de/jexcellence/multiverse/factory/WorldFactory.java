@@ -299,6 +299,14 @@ public class WorldFactory {
     }
 
     /**
+     * Whether a managed world is neither open nor on disk. The server would answer that with a new, empty world. The
+     * empty folder of a disk that is not mounted counts as missing. Call on the main / global region thread.
+     */
+    public boolean isFolderMissing(@NotNull String name) {
+        return Bukkit.getWorld(name) == null && !looksLikeWorldFolder(resolveWorldFolder(name)) && !hasLevelData(name);
+    }
+
+    /**
      * The folder the server takes a world of an older version from. Folia is asked for it, as its
      * world container is the parent of the main world, which can lie deeper.
      */
@@ -607,7 +615,8 @@ public class WorldFactory {
                 futures.add(f);
             }
             return CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]))
-                    .thenRun(() -> logger.info("All {} world(s) loaded and cached", worlds.size()));
+                    .thenRun(() -> logger.info("{} of {} world(s) loaded and cached",
+                            worlds.stream().filter(world -> isWorldLoaded(world.getIdentifier())).count(), worlds.size()));
         }).exceptionally(ex -> {
             logger.error("Failed to load worlds from database", ex);
             return null;
@@ -636,7 +645,7 @@ public class WorldFactory {
     }
 
     /**
-     * Loads a single MVWorld into Bukkit, creating the world if it does not exist. Call on the
+     * Loads a single MVWorld into Bukkit. A world without its folder is not created again. Call on the
      * main / global region thread; the future completes there, on Paper before this returns.
      *
      * @param mvWorld the world entity to load
@@ -660,6 +669,13 @@ public class WorldFactory {
         }
 
         closedWorlds.put(mvWorld.getIdentifier(), mvWorld);
+        if (isFolderMissing(mvWorld.getIdentifier())) {
+            logger.error("World '{}' is not opened because its folder {} is missing. Nothing was created, its settings "
+                            + "and plots are kept. Put the folder back and use '/mv load {}', or give the world up "
+                            + "with '/mv delete {}'", mvWorld.getIdentifier(),
+                    resolveWorldFolder(mvWorld.getIdentifier()), mvWorld.getIdentifier(), mvWorld.getIdentifier());
+            return CompletableFuture.completedFuture(Optional.empty());
+        }
         if (EventDispatch.fireSync(new MVWorldLoadEvent(mvWorld.toSnapshot()))) {
             logger.debug("Load of world '{}' cancelled by a listener", mvWorld.getIdentifier());
             return CompletableFuture.completedFuture(Optional.empty());
@@ -1042,7 +1058,8 @@ public class WorldFactory {
      * is derived from the primary world's layout: its parent is {@code <level>/dimensions/minecraft}
      * on 26.x, where {@link WorldCreator} places every world keyed {@code minecraft:<name>},
      * and the world container on older builds. Deriving both the copy target and the delete
-     * target from here is what keeps them identical to the folder the server loads.
+     * target from here is what keeps them identical to the folder the server loads. 26.x writes
+     * the folder in lower case, so that one is taken when only it exists.
      *
      * <p>Call on the main / global region thread.
      *
@@ -1061,7 +1078,9 @@ public class WorldFactory {
         if (parent == null) {
             parent = Bukkit.getWorldContainer().toPath().toAbsolutePath().normalize();
         }
-        return parent.resolve(name);
+        var folder = parent.resolve(name);
+        var lowerCase = parent.resolve(name.toLowerCase(Locale.ROOT));
+        return !Files.exists(folder) && Files.exists(lowerCase) ? lowerCase : folder;
     }
 
     /**
