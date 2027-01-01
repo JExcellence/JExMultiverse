@@ -90,18 +90,18 @@ public class MultiverseListView extends MultiverseBaseView {
     }
 
     private void onWorldClick(@NotNull SlotClickContext click, @NotNull MVWorld world) {
-        if (click.isRightClick()) {
-            Map<String, Object> data = copyData(click);
-            data.remove(DATA_PAGE);
-            data.put(MultiverseEditorView.DATA_WORLD, world);
-            click.openForPlayer(MultiverseEditorView.class, data);
-            return;
-        }
         Player player = click.getPlayer();
         World live = factoryState.get(click).getBukkitWorld(world.getIdentifier()).orElse(null);
         if (live == null) {
             MultiverseCards.msg("multiverse.world_not_loaded").prefix()
                     .with(KEY_WORLD_NAME, world.getIdentifier()).send(player);
+            return;
+        }
+        if (click.isRightClick()) {
+            Map<String, Object> data = copyData(click);
+            data.remove(DATA_PAGE);
+            data.put(MultiverseEditorView.DATA_WORLD, world);
+            click.openForPlayer(MultiverseEditorView.class, data);
             return;
         }
         Location stored = world.getSpawnLocation();

@@ -287,11 +287,7 @@ public class MultiverseService implements MultiverseProvider {
             future.whenComplete((world, failure) -> creating.remove(spec.name()));
             openStoredOrCreate(spec, future);
         } else {
-            // PlatformScheduler.runSync hits GlobalRegionScheduler on Folia
-            // (where Bukkit.createWorld requires the global region) and the
-            // main thread on Paper. Bukkit.getScheduler() throws UOE on
-            // Folia outright.
-            scheduler.runSync(() -> openAndPersist(spec, future));
+            openStoredOrCreate(spec, future);
         }
         return future.exceptionally(ex -> {
             logger.error("Failed to create world '{}'", spec.name(), ex);
@@ -300,8 +296,8 @@ public class MultiverseService implements MultiverseProvider {
     }
 
     /**
-     * Opens the world as its row describes it when there is one, for example because it did not load
-     * at startup. Only a world without a row is new.
+     * Opens the world as its row describes it when there is one, for example because it was unloaded or did not
+     * load at startup. Only a world without a row is new.
      */
     private void openStoredOrCreate(@NotNull CreationSpec spec,
                                     @NotNull CompletableFuture<Optional<MVWorld>> future) {
@@ -321,6 +317,30 @@ public class MultiverseService implements MultiverseProvider {
             future.completeExceptionally(ex);
             return null;
         });
+    }
+
+    /**
+     * Opens a managed world that is not loaded, as its row describes it.
+     *
+     * @param identifier the world name
+     * @return a future completing on the main / global region thread with the world, or empty when it did not open
+     */
+    public @NotNull CompletableFuture<Optional<World>> openStoredWorld(@NotNull String identifier) {
+        var result = new CompletableFuture<Optional<World>>();
+        repository.findByIdentifierAsync(identifier).thenAccept(row -> scheduler.runSync(() -> row
+                .map(worldFactory::loadWorld)
+                .orElseGet(() -> CompletableFuture.completedFuture(Optional.empty()))
+                .whenComplete((opened, failure) -> {
+                    if (failure != null) {
+                        result.completeExceptionally(failure);
+                    } else {
+                        result.complete(opened);
+                    }
+                }))).exceptionally(ex -> {
+                    result.completeExceptionally(ex);
+                    return null;
+                });
+        return result;
     }
 
     /**
@@ -958,10 +978,10 @@ public class MultiverseService implements MultiverseProvider {
     }
 
     /**
-     * Returns all managed worlds from the cache.
+     * Returns all managed worlds, also those that are not open.
      */
     public @NotNull Collection<MVWorld> getAllWorldEntities() {
-        return worldFactory.getAllCachedWorlds();
+        return worldFactory.getKnownWorlds();
     }
 
     /**

@@ -254,8 +254,10 @@ public final class MultiverseHandler {
                 if (opt.isPresent()) {
                     r18n().msg("multiverse.create_success").prefix()
                             .with(KEY_WORLD_NAME, name)
-                            .with(KEY_ENVIRONMENT, MultiverseCards.enumWord(ChatPanels.viewer(sender), "env-", environment))
-                            .with("type", MultiverseCards.enumWord(ChatPanels.viewer(sender), "type-", worldType))
+                            .with(KEY_ENVIRONMENT, MultiverseCards.enumWord(ChatPanels.viewer(sender), "env-",
+                                    opt.get().getEnvironment()))
+                            .with("type", MultiverseCards.enumWord(ChatPanels.viewer(sender), "type-",
+                                    opt.get().getType()))
                             .send(sender);
                 } else {
                     r18n().msg("multiverse.create_failed").prefix()
@@ -370,7 +372,7 @@ public final class MultiverseHandler {
             return;
         }
 
-        if (refusedOnFolia(sender, identifier)) {
+        if (refusedWhileClosed(sender, identifier) || refusedOnFolia(sender, identifier)) {
             return;
         }
 
@@ -475,6 +477,17 @@ public final class MultiverseHandler {
         return true;
     }
 
+    /** Tells the sender that a world has to be loaded before it can be changed. */
+    private boolean refusedWhileClosed(@NotNull CommandSender sender, @NotNull String identifier) {
+        if (worldFactory.isWorldLoaded(identifier)) {
+            return false;
+        }
+        r18n().msg("multiverse.world_not_loaded").prefix()
+                .with(KEY_WORLD_NAME, identifier)
+                .send(sender);
+        return true;
+    }
+
     private void onEdit(@NotNull CommandContext ctx) {
         var player = ctx.asPlayer().orElse(null);
         if (player == null) {
@@ -482,6 +495,9 @@ public final class MultiverseHandler {
         }
 
         var world = ctx.require(KEY_WORLD, MVWorld.class);
+        if (refusedWhileClosed(player, world.getIdentifier())) {
+            return;
+        }
 
         viewFrame.open(MultiverseEditorView.class, player, Map.of(
                 "plugin", plugin,
@@ -556,7 +572,7 @@ public final class MultiverseHandler {
                 .with(KEY_WORLD_NAME, world.getIdentifier())
                 .send(sender);
 
-        PlatformScheduler.of(plugin).runSync(() -> worldFactory.loadWorld(world).whenComplete((loaded, failure) -> {
+        service.openStoredWorld(world.getIdentifier()).whenComplete((loaded, failure) -> {
             if (failure != null) {
                 plugin.getLogger().log(Level.SEVERE, failure,
                         () -> "Failed to load world '" + world.getIdentifier() + "'");
@@ -570,7 +586,7 @@ public final class MultiverseHandler {
                         .with(KEY_WORLD_NAME, world.getIdentifier())
                         .send(sender);
             }
-        }));
+        });
     }
 
     /**
@@ -596,7 +612,7 @@ public final class MultiverseHandler {
     }
 
     private void sendWorldList(@NotNull CommandSender sender) {
-        var worlds = worldFactory.getAllCachedWorlds();
+        var worlds = worldFactory.getKnownWorlds();
         if (worlds.isEmpty()) {
             r18n().msg("multiverse.list_empty").prefix().send(sender);
             return;

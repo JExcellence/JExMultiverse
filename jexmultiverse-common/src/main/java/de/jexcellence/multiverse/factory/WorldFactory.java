@@ -46,6 +46,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -85,6 +86,9 @@ public class WorldFactory {
     private final SchematicService schematics;
 
     private final Map<String, MVWorld> worldCache = new ConcurrentHashMap<>();
+
+    /** Managed worlds that are not open: unloaded ones and those that did not open. Never in the cache as well. */
+    private final Map<String, MVWorld> closedWorlds = new ConcurrentHashMap<>();
 
     /**
      * Files never carried into a cloned world. {@code uid.dat} would duplicate the
@@ -655,6 +659,7 @@ public class WorldFactory {
             return CompletableFuture.completedFuture(Optional.of(existing));
         }
 
+        closedWorlds.put(mvWorld.getIdentifier(), mvWorld);
         if (EventDispatch.fireSync(new MVWorldLoadEvent(mvWorld.toSnapshot()))) {
             logger.debug("Load of world '{}' cancelled by a listener", mvWorld.getIdentifier());
             return CompletableFuture.completedFuture(Optional.empty());
@@ -742,7 +747,7 @@ public class WorldFactory {
     public boolean unloadWorld(@NotNull String identifier, boolean save, boolean fireEvents) {
         var world = Bukkit.getWorld(identifier);
         if (world == null) {
-            invalidateCache(identifier);
+            markClosed(identifier);
             return true;
         }
         if (refusesUnload(identifier)) {
@@ -765,7 +770,7 @@ public class WorldFactory {
 
         var success = unloadBukkitWorld(world, save);
         if (success) {
-            invalidateCache(identifier);
+            markClosed(identifier);
             logger.info("Unloaded world '{}'", identifier);
             if (fireEvents) {
                 EventDispatch.fire(new MVWorldUnloadedEvent(identifier, snapshot, save), scheduler);
@@ -774,6 +779,13 @@ public class WorldFactory {
             logger.warn("Failed to unload world '{}'", identifier);
         }
         return success;
+    }
+
+    private void markClosed(@NotNull String identifier) {
+        var row = worldCache.remove(identifier);
+        if (row != null) {
+            closedWorlds.put(identifier, row);
+        }
     }
 
     /** Where players of a closing world go: the server's spawn, the default world only without one. */
@@ -1236,21 +1248,39 @@ public class WorldFactory {
         return Optional.ofNullable(worldCache.get(identifier));
     }
 
+    /** Returns a managed world by its identifier, whether it is open or not. */
+    public @NotNull Optional<MVWorld> getKnownWorld(@NotNull String identifier) {
+        return getCachedWorld(identifier).or(() -> Optional.ofNullable(closedWorlds.get(identifier)));
+    }
+
+    /** Returns all managed worlds, also those that are not open. */
+    public @NotNull Collection<MVWorld> getKnownWorlds() {
+        var known = new HashMap<>(closedWorlds);
+        known.putAll(worldCache);
+        return known.values();
+    }
+
     /**
-     * Adds or replaces a world in the cache.
+     * Adds or replaces a world in the cache. A world that is known as closed stays closed until it is open.
      *
      * @param world the world to cache
      */
     public void cacheWorld(@NotNull MVWorld world) {
+        if (Bukkit.getWorld(world.getIdentifier()) == null
+                && closedWorlds.replace(world.getIdentifier(), world) != null) {
+            return;
+        }
+        closedWorlds.remove(world.getIdentifier());
         worldCache.put(world.getIdentifier(), world);
     }
 
     /**
-     * Removes a world from the cache.
+     * Forgets a world that is no longer managed.
      *
      * @param identifier the world name
      */
     public void invalidateCache(@NotNull String identifier) {
+        closedWorlds.remove(identifier);
         worldCache.remove(identifier);
     }
 
@@ -1269,9 +1299,7 @@ public class WorldFactory {
     public @NotNull CompletableFuture<Void> refreshCache() {
         return repository.findAllAsync().thenAccept(worlds -> {
             worldCache.clear();
-            for (var world : worlds) {
-                worldCache.put(world.getIdentifier(), world);
-            }
+            worlds.forEach(this::cacheWorld);
             logger.info("Refreshed world cache ({} entries)", worlds.size());
         }).exceptionally(ex -> {
             logger.error("Failed to refresh world cache", ex);
