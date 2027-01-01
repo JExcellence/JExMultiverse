@@ -666,6 +666,9 @@ public class WorldFactory {
         }
 
         closedWorlds.put(mvWorld.getIdentifier(), mvWorld);
+        if (isResetUnfinished(mvWorld.getIdentifier())) {
+            return CompletableFuture.completedFuture(Optional.empty());
+        }
         if (isFolderMissing(mvWorld.getIdentifier())) {
             logger.error("World '{}' is not opened because its folder {} is missing. Nothing was created, its settings "
                             + "and plots are kept. Put the folder back and use '/mv load {}', or give the world up "
@@ -1216,6 +1219,58 @@ public class WorldFactory {
         return false;
     }
 
+    /** Where the old folder of a world waits while the world is reset. */
+    private static @NotNull Path asideOf(@NotNull Path folder) {
+        return folder.resolveSibling(folder.getFileName() + ".reset-aside");
+    }
+
+    /**
+     * Whether a reset was broken off: the world has no folder, and its old one lies aside. Call on the main /
+     * global region thread.
+     */
+    public boolean isResetUnfinished(@NotNull String name) {
+        return isFolderMissing(name) && looksLikeWorldFolder(asideOf(resolveWorldFolder(name)));
+    }
+
+    /** Moves the folder of a reset world aside in one step, so that a stopped server never leaves half a world. */
+    public @NotNull CompletableFuture<Void> moveAside(@NotNull Path folder) {
+        return CompletableFuture.runAsync(() -> {
+            if (!deleteTree(asideOf(folder))) {
+                throw new IllegalStateException("cannot delete the old folder " + asideOf(folder));
+            }
+        }).thenCompose(v -> move(folder, asideOf(folder), 1));
+    }
+
+    /** Undoes {@link #moveAside}. */
+    public @NotNull CompletableFuture<Void> putBack(@NotNull Path folder) {
+        return move(asideOf(folder), folder, 1);
+    }
+
+    /** Deletes the old folder of a world whose reset is done. Call on the main / global region thread. */
+    public @NotNull CompletableFuture<Boolean> deleteAside(@NotNull String name) {
+        var aside = asideOf(resolveWorldFolder(name));
+        return Files.exists(aside) ? deleteAttempt(name, aside, 1) : CompletableFuture.completedFuture(true);
+    }
+
+    /** Windows can keep region files locked for a moment after an unload, so a move is tried again. */
+    private @NotNull CompletableFuture<Void> move(@NotNull Path from, @NotNull Path to, int attempt) {
+        return CompletableFuture.runAsync(() -> {
+            try {
+                Files.move(from, to);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }, executorFor(attempt)).exceptionallyCompose(ex -> attempt < DELETE_ATTEMPTS
+                ? move(from, to, attempt + 1)
+                : CompletableFuture.failedFuture(ex));
+    }
+
+    private static @NotNull Executor executorFor(int attempt) {
+        return attempt == 1
+                ? ForkJoinPool.commonPool()
+                : CompletableFuture.delayedExecutor(DELETE_RETRY_DELAY_MS, TimeUnit.MILLISECONDS);
+    }
+
     private static boolean isEmptyFolder(@NotNull Path folder) {
         try (var entries = Files.list(folder)) {
             return entries.findAny().isEmpty();
@@ -1233,10 +1288,7 @@ public class WorldFactory {
     private @NotNull CompletableFuture<Boolean> deleteAttempt(@NotNull String worldName,
                                                               @NotNull Path folder,
                                                               int attempt) {
-        Executor executor = attempt == 1
-                ? ForkJoinPool.commonPool()
-                : CompletableFuture.delayedExecutor(DELETE_RETRY_DELAY_MS, TimeUnit.MILLISECONDS);
-        return CompletableFuture.supplyAsync(() -> deleteTree(folder), executor).thenCompose(done -> {
+        return CompletableFuture.supplyAsync(() -> deleteTree(folder), executorFor(attempt)).thenCompose(done -> {
             if (Boolean.TRUE.equals(done)) {
                 logger.info("Deleted world folder {} of '{}'", folder, worldName);
                 return CompletableFuture.completedFuture(true);

@@ -335,6 +335,7 @@ public abstract class JExMultiverse {
         }
         plotService.loadAll().join();
         new PlotGridSurvey(worldFactory, plotService, worldRepository, logger).storeMissingGrids().join();
+        multiverseService.finishResets().join();
         logger.info("Multiverse + plot services ready");
     }
 

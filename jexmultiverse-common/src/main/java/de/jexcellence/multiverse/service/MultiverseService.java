@@ -306,7 +306,7 @@ public class MultiverseService implements MultiverseProvider {
                 openAndPersist(spec, future);
                 return;
             }
-            worldFactory.loadWorld(row.get()).whenComplete((opened, failure) -> {
+            openRow(row.get()).whenComplete((opened, failure) -> {
                 if (failure != null) {
                     future.completeExceptionally(failure);
                 } else {
@@ -328,7 +328,7 @@ public class MultiverseService implements MultiverseProvider {
     public @NotNull CompletableFuture<Optional<World>> openStoredWorld(@NotNull String identifier) {
         var result = new CompletableFuture<Optional<World>>();
         repository.findByIdentifierAsync(identifier).thenAccept(row -> scheduler.runSync(() -> row
-                .map(worldFactory::loadWorld)
+                .map(this::openRow)
                 .orElseGet(() -> CompletableFuture.completedFuture(Optional.empty()))
                 .whenComplete((opened, failure) -> {
                     if (failure != null) {
@@ -649,29 +649,53 @@ public class MultiverseService implements MultiverseProvider {
                                                            @NotNull final String identifier,
                                                            final boolean newSeed) {
         logger.info("Resetting world '{}' (newSeed={})", identifier, newSeed);
-        return unloadAndWipe(identifier)
-                .thenCompose(wiped -> Boolean.TRUE.equals(wiped)
-                        ? cascadeDeletePlots(identifier)
-                                .thenCompose(plotsPurged -> regenerate(mvWorld, newSeed, plotsPurged))
-                        : CompletableFuture.completedFuture(false))
-                .exceptionally(ex -> {
+        return unloadForRemoval(identifier)
+                .thenCompose(folder -> folder.isEmpty()
+                        ? CompletableFuture.completedFuture(false)
+                        : worldFactory.moveAside(folder.get())
+                                .thenCompose(v -> purgeOrPutBack(identifier, folder.get()))
+                                .thenCompose(plotsPurged -> regenerate(mvWorld, newSeed, plotsPurged)))
+                .exceptionallyCompose(ex -> {
                     logger.error("Failed to reset world '{}': {}", identifier, rootMessage(ex));
+                    return reopen(identifier);
+                });
+    }
+
+    /** Deletes the plots of a reset world. When that fails, its old folder comes back. */
+    private @NotNull CompletableFuture<Integer> purgeOrPutBack(@NotNull String identifier, @NotNull Path folder) {
+        return cascadeDeletePlots(identifier).exceptionallyCompose(ex -> worldFactory.putBack(folder)
+                .thenCompose(v -> CompletableFuture.failedFuture(ex)));
+    }
+
+    /**
+     * Finishes the resets that a stopped server broke off: their worlds have no folder, but the old one still lies
+     * aside. Also removes old folders that were left over. Call once the plots are known.
+     */
+    public @NotNull CompletableFuture<Void> finishResets() {
+        var done = new CompletableFuture<Void>();
+        scheduler.runSync(() -> CompletableFuture.allOf(worldFactory.getKnownWorlds().stream()
+                .map(world -> worldFactory.isResetUnfinished(world.getIdentifier())
+                        ? finishReset(world)
+                        : worldFactory.deleteAside(world.getIdentifier()))
+                .toArray(CompletableFuture[]::new)).whenComplete((v, failure) -> done.complete(null)));
+        return done;
+    }
+
+    private @NotNull CompletableFuture<Boolean> finishReset(@NotNull MVWorld world) {
+        logger.info("The server stopped while world '{}' was reset - finishing the reset", world.getIdentifier());
+        return cascadeDeletePlots(world.getIdentifier())
+                .thenCompose(plotsPurged -> regenerate(world, false, plotsPurged))
+                .exceptionally(ex -> {
+                    logger.error("Failed to finish the reset of world '{}': {}", world.getIdentifier(), rootMessage(ex));
                     return false;
                 });
     }
 
-    /**
-     * Unloads a world and deletes its folder. Extracted from
-     * {@link #resetWorld(String, boolean)} to keep that method within the cognitive
-     * complexity limit.
-     *
-     * @param identifier the world identifier
-     * @return a future completing with {@code true} once the folder is gone
-     */
-    private @NotNull CompletableFuture<Boolean> unloadAndWipe(@NotNull String identifier) {
-        return unloadForRemoval(identifier).thenCompose(folder -> folder.isEmpty()
-                ? CompletableFuture.completedFuture(false)
-                : worldFactory.deleteWorldFiles(identifier, folder.get()));
+    /** Opens a stored world, or finishes its reset first. Call on the main / global region thread. */
+    private @NotNull CompletableFuture<Optional<World>> openRow(@NotNull MVWorld row) {
+        return worldFactory.isResetUnfinished(row.getIdentifier())
+                ? finishReset(row).thenApply(done -> worldFactory.getBukkitWorld(row.getIdentifier()))
+                : worldFactory.loadWorld(row);
     }
 
     /**
@@ -708,7 +732,7 @@ public class MultiverseService implements MultiverseProvider {
             logger.info("Reset world '{}' ({} plot(s) purged)", mvWorld.getIdentifier(), plotsPurged);
             Bukkit.getPluginManager().callEvent(
                     new MVWorldResetCompletedEvent(mvWorld.toSnapshot(), newSeed, plotsPurged));
-            done.complete(true);
+            worldFactory.deleteAside(mvWorld.getIdentifier()).whenComplete((v, failure) -> done.complete(true));
         }).exceptionally(ex -> {
             done.completeExceptionally(ex);
             return null;
