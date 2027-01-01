@@ -1273,7 +1273,7 @@ public class WorldFactory {
         var result = deleteFolder(worldName, folder);
         for (var ending : ASIDE_ENDINGS) {
             var aside = besides(folder, ending);
-            if (Files.exists(aside)) {
+            if (Files.exists(aside) && !isManagedFolder(aside)) {
                 result = result.thenCombine(deleteAttempt(worldName, aside, 1), Boolean::logicalAnd);
             }
         }
@@ -1454,7 +1454,7 @@ public class WorldFactory {
     /**
      * Deletes the old folder of a world whose reset is done. It gets another name first, so that one that cannot be
      * deleted is never taken for a reset that was broken off. Keeps the folder of a failed reset, and everything while
-     * the new folder is not on disk. Call on the main / global region thread.
+     * the world is neither open nor on disk. Call on the main / global region thread.
      */
     public @NotNull CompletableFuture<Boolean> deleteAside(@NotNull String name) {
         var folder = resolveWorldFolder(name);
@@ -1467,7 +1467,7 @@ public class WorldFactory {
                 logger.warn("World '{}': {}. Move it away by hand", name, e.getMessage());
             }
         }
-        if (!looksLikeWorldFolder(folder) || isManagedFolder(aside) || isManagedFolder(done)
+        if ((Bukkit.getWorld(name) == null && !looksLikeWorldFolder(folder)) || isManagedFolder(aside) || isManagedFolder(done)
                 || (!Files.exists(aside) && !Files.exists(done))) {
             return CompletableFuture.completedFuture(true);
         }
@@ -1506,27 +1506,22 @@ public class WorldFactory {
                 : CompletableFuture.delayedExecutor(DELETE_RETRY_DELAY_MS, TimeUnit.MILLISECONDS);
     }
 
-    /** Whether nothing but folders lies in the folder. */
+    /** Whether the folder exists and nothing but folders lies in it. One that cannot be read counts as used. */
     private static boolean isEmptyFolder(@NotNull Path folder) {
-        try (var entries = Files.walk(folder)) {
-            return entries.allMatch(entry -> Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS));
+        if (!Files.isDirectory(folder)) {
+            return false;
+        }
+        try (var entries = Files.walk(folder, FileVisitOption.FOLLOW_LINKS)) {
+            return entries.allMatch(Files::isDirectory);
         } catch (IOException | UncheckedIOException e) {
             return false;
         }
     }
 
-    /** An empty {@code region} or {@code data} folder, such as the place of a disk that is not mounted, is no world. */
+    /** Folders without a single file, such as the place of a disk that is not mounted, are no world. */
     private static boolean looksLikeWorldFolder(@NotNull Path folder) {
-        return hasEntries(folder.resolve("region")) || hasEntries(folder.resolve("data"))
-                || Files.isRegularFile(folder.resolve("level.dat"));
-    }
-
-    private static boolean hasEntries(@NotNull Path folder) {
-        try (var entries = Files.list(folder)) {
-            return entries.findAny().isPresent();
-        } catch (IOException e) {
-            return Files.isDirectory(folder);
-        }
+        return Files.isRegularFile(folder.resolve(LEVEL_DAT)) || (!isEmptyFolder(folder)
+                && (Files.isDirectory(folder.resolve("region")) || Files.isDirectory(folder.resolve("data"))));
     }
 
     private @NotNull CompletableFuture<Boolean> deleteAttempt(@NotNull String worldName,

@@ -125,10 +125,10 @@ public class MVWorldRepository extends AbstractCrudRepository<MVWorld, Long> {
                         .setParameter("identifier", identifier).executeUpdate();
                 return plots;
             });
-            executeInTransaction(em -> {
-                DiskFlush.flush(em);
+            DiskFlush.afterCommit(work -> executeInTransaction(em -> {
+                work.accept(em);
                 return null;
-            });
+            }));
             return deleted;
         }, getExecutorService());
     }

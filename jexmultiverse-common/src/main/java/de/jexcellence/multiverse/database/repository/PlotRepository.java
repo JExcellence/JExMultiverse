@@ -89,10 +89,10 @@ public class PlotRepository extends AbstractCrudRepository<Plot, Long> {
     public @NotNull CompletableFuture<Integer> deleteInWorld(@NotNull String world) {
         return CompletableFuture.supplyAsync(() -> {
             int deleted = executeInTransaction(em -> deletePlots(em, world));
-            executeInTransaction(em -> {
-                DiskFlush.flush(em);
+            DiskFlush.afterCommit(work -> executeInTransaction(em -> {
+                work.accept(em);
                 return null;
-            });
+            }));
             return deleted;
         }, getExecutorService());
     }
