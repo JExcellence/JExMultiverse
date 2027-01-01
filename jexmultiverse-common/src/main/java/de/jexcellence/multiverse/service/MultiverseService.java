@@ -460,7 +460,7 @@ public class MultiverseService implements MultiverseProvider {
 
     /**
      * Deletes a managed world: unloads from Bukkit, removes from database, and
-     * deletes files from disk.
+     * deletes files from disk. A world the server does not unload keeps everything.
      *
      * @param identifier the world name
      * @return a future containing {@code true} if deletion succeeded
@@ -474,20 +474,17 @@ public class MultiverseService implements MultiverseProvider {
         if (worldFactory.refusesUnload(identifier)) {
             return CompletableFuture.completedFuture(false);
         }
-        // ORDER MATTERS: DB row is removed BEFORE the Bukkit world is unloaded.
-        //   1. Cascade-delete the plot rows in this world (otherwise they're
+        // ORDER MATTERS: nothing is removed before the server has unloaded the world, because
+        // it can refuse: always for the main world, and when players or a plugin hold it.
+        //   1. Unload the Bukkit world on the main thread.
+        //   2. Cascade-delete the plot rows in this world (otherwise they're
         //      orphaned + the protection listener gets confused on restart).
-        //   2. Delete the MVWorld DB row WHILE the Bukkit world is still
-        //      loaded - the LocationConverter on spawn_location can resolve
-        //      the world UUID, so Hibernate doesn't surface
-        //      "LogicalConnectionManagedImpl is closed" trying to materialise
-        //      a Location with a null World.
-        //   3. THEN unload the Bukkit world on the main thread.
+        //   3. Delete the MVWorld DB row.
         //   4. THEN walk the world folder and delete the files.
         // Snapshot up front: by the time the post-event fires the row is gone, and a
         // listener still wants to know what was deleted. Also the last point at which
         // a listener can veto, before plots cascade.
-        final var snapshot = worldFactory.getCachedWorld(identifier).map(MVWorld::toSnapshot).orElse(null);
+        final var snapshot = worldFactory.getKnownWorld(identifier).map(MVWorld::toSnapshot).orElse(null);
         if (snapshot == null) {
             return startDeletion(identifier, null);
         }
@@ -512,14 +509,26 @@ public class MultiverseService implements MultiverseProvider {
     private @NotNull CompletableFuture<Boolean> startDeletion(
             @NotNull final String identifier,
             @Nullable final MVWorldSnapshot snapshot) {
-        return cascadeDeletePlots(identifier)
-                .thenCompose(v -> repository.deleteByIdentifier(identifier))
-                .thenCompose(dbDeleted -> unloadForDeletion(identifier, Boolean.TRUE.equals(dbDeleted)))
+        return unloadForRemoval(identifier)
                 .thenCompose(folder -> folder.isEmpty()
                         ? CompletableFuture.completedFuture(false)
-                        : worldFactory.deleteWorldFiles(identifier, folder.get()))
-                .thenApply(filesDeleted -> {
+                        : deleteUnloaded(identifier, snapshot, folder.get()))
+                .exceptionally(ex -> {
+                    logger.error("Failed to delete world '{}': {}", identifier, rootMessage(ex));
+                    return false;
+                });
+    }
+
+    private @NotNull CompletableFuture<Boolean> deleteUnloaded(@NotNull String identifier,
+                                                               @Nullable MVWorldSnapshot snapshot,
+                                                               @NotNull Path folder) {
+        return cascadeDeletePlots(identifier)
+                .thenCompose(v -> repository.deleteByIdentifier(identifier))
+                .thenCompose(v -> {
                     worldFactory.invalidateCache(identifier);
+                    return worldFactory.deleteWorldFiles(identifier, folder);
+                })
+                .thenApply(filesDeleted -> {
                     if (Boolean.TRUE.equals(filesDeleted)) {
                         logger.info("Deleted world '{}' (db + bukkit + files)", identifier);
                         if (snapshot != null) {
@@ -527,10 +536,6 @@ public class MultiverseService implements MultiverseProvider {
                         }
                     }
                     return Boolean.TRUE.equals(filesDeleted);
-                })
-                .exceptionally(ex -> {
-                    logger.error("Failed to delete world '{}': {}", identifier, rootMessage(ex));
-                    return false;
                 });
     }
 
@@ -539,26 +544,27 @@ public class MultiverseService implements MultiverseProvider {
      * region thread. The folder is resolved before the unload, while the loaded world can
      * still report exactly where it lives.
      *
-     * <p>Unload events are not fired: the row is already gone at this point, so a
-     * cancelled unload would leave the world half-deleted.
+     * <p>Unload events are not fired: deleting and resetting are announced, and can be
+     * vetoed, through their own events.
      *
      * @param identifier the world identifier
-     * @param hadRow     whether a database row was deleted, for the log line
      * @return a future with the folder to delete, or empty when the world would not unload
      */
-    private @NotNull CompletableFuture<Optional<Path>> unloadForDeletion(@NotNull String identifier,
-                                                                         boolean hadRow) {
+    private @NotNull CompletableFuture<Optional<Path>> unloadForRemoval(@NotNull String identifier) {
         var result = new CompletableFuture<Optional<Path>>();
         scheduler.runSync(() -> {
-            var folder = worldFactory.resolveWorldFolder(identifier);
-            if (!worldFactory.unloadWorld(identifier, false, false)) {
-                logger.warn("Failed to unload '{}' for deletion (db row deleted: {}). "
-                        + "Restart the server to fully release the world.", identifier, hadRow);
-                worldFactory.invalidateCache(identifier);
+            try {
+                var folder = worldFactory.resolveWorldFolder(identifier);
+                if (worldFactory.unloadWorld(identifier, false, false)) {
+                    result.complete(Optional.of(folder));
+                    return;
+                }
+                logger.warn("The server did not unload '{}' - nothing was deleted, its plots and settings are kept",
+                        identifier);
                 result.complete(Optional.empty());
-                return;
+            } catch (RuntimeException e) {
+                result.completeExceptionally(e);
             }
-            result.complete(Optional.of(folder));
         });
         return result;
     }
@@ -566,7 +572,7 @@ public class MultiverseService implements MultiverseProvider {
     /**
      * Hook for cascade-deleting plot rows when a world is deleted. Wired up
      * post-construction by {@link #attachPlotService(PlotService)}; called
-     * before the MVWorld row itself is deleted.
+     * after the world is unloaded and before the MVWorld row itself is deleted.
      */
     private @NotNull CompletableFuture<Integer> cascadeDeletePlots(@NotNull String worldIdentifier) {
         if (plotService == null) return CompletableFuture.completedFuture(0);
@@ -626,11 +632,11 @@ public class MultiverseService implements MultiverseProvider {
                                                            @NotNull final String identifier,
                                                            final boolean newSeed) {
         logger.info("Resetting world '{}' (newSeed={})", identifier, newSeed);
-        return cascadeDeletePlots(identifier)
-                .thenCompose(plotsPurged -> unloadAndWipe(identifier)
-                        .thenCompose(wiped -> Boolean.TRUE.equals(wiped)
-                                ? regenerate(mvWorld, newSeed, plotsPurged)
-                                : CompletableFuture.completedFuture(false)))
+        return unloadAndWipe(identifier)
+                .thenCompose(wiped -> Boolean.TRUE.equals(wiped)
+                        ? cascadeDeletePlots(identifier)
+                                .thenCompose(plotsPurged -> regenerate(mvWorld, newSeed, plotsPurged))
+                        : CompletableFuture.completedFuture(false))
                 .exceptionally(ex -> {
                     logger.error("Failed to reset world '{}': {}", identifier, rootMessage(ex));
                     return false;
@@ -646,22 +652,9 @@ public class MultiverseService implements MultiverseProvider {
      * @return a future completing with {@code true} once the folder is gone
      */
     private @NotNull CompletableFuture<Boolean> unloadAndWipe(@NotNull String identifier) {
-        var unloaded = new CompletableFuture<Optional<Path>>();
-        // fireEvents = false: reset is announced through its own event pair, and the
-        // world is coming straight back, so an unload/load burst would be misleading.
-        scheduler.runSync(() -> {
-            var folder = worldFactory.resolveWorldFolder(identifier);
-            unloaded.complete(worldFactory.unloadWorld(identifier, false, false)
-                    ? Optional.of(folder)
-                    : Optional.empty());
-        });
-        return unloaded.thenCompose(folder -> {
-            if (folder.isEmpty()) {
-                logger.error("Cannot reset '{}': world would not unload", identifier);
-                return CompletableFuture.completedFuture(false);
-            }
-            return worldFactory.deleteWorldFiles(identifier, folder.get());
-        });
+        return unloadForRemoval(identifier).thenCompose(folder -> folder.isEmpty()
+                ? CompletableFuture.completedFuture(false)
+                : worldFactory.deleteWorldFiles(identifier, folder.get()));
     }
 
     /**
@@ -912,7 +905,7 @@ public class MultiverseService implements MultiverseProvider {
                 if (Boolean.TRUE.equals(ok)) {
                     return CompletableFuture.completedFuture(Optional.of(persisted.toSnapshot()));
                 }
-                return deleteWorldNow(target).thenApply(cleaned -> Optional.<MVWorldSnapshot>empty());
+                return startDeletion(target, null).thenApply(cleaned -> Optional.<MVWorldSnapshot>empty());
             });
         });
     }

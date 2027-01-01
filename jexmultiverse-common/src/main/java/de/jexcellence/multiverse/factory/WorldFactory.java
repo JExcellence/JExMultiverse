@@ -749,11 +749,8 @@ public class WorldFactory {
     /**
      * Unloads a world, optionally without raising the unload events.
      *
-     * <p>Deletion passes {@code fireEvents = false}. By the time the delete flow
-     * reaches the unload the database row is already gone, so honouring a cancelled
-     * {@link MVWorldUnloadEvent} there would leave the world half-deleted. Deletion
-     * is vetoed through {@code MVWorldDeleteEvent} instead, and reported through
-     * {@code MVWorldDeletedEvent}.
+     * <p>Deletion passes {@code fireEvents = false}. It is vetoed through
+     * {@code MVWorldDeleteEvent} instead, and reported through {@code MVWorldDeletedEvent}.
      *
      * @param identifier the world identifier
      * @param save       whether to save chunks before unloading
