@@ -8,6 +8,7 @@ import org.bukkit.generator.WorldInfo;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.Random;
+import java.util.function.IntSupplier;
 
 /**
  * Populator that pastes a schematic at the NW corner of every plot whose
@@ -27,15 +28,15 @@ public class PlotSchematicPopulator extends BlockPopulator {
     private final SchematicService schematics;
     private final String schematicName;
     private final int plotHeight;
-    private final int totalInterval;
+    private final IntSupplier interval;
 
     public PlotSchematicPopulator(@NotNull SchematicService schematics,
                                   @NotNull String schematicName,
-                                  int plotSize, int roadWidth, int plotHeight) {
+                                  @NotNull IntSupplier interval, int plotHeight) {
         this.schematics = schematics;
         this.schematicName = schematicName;
         this.plotHeight = plotHeight;
-        this.totalInterval = plotSize + roadWidth;
+        this.interval = interval;
     }
 
     @Override
@@ -44,6 +45,7 @@ public class PlotSchematicPopulator extends BlockPopulator {
         var schematic = schematics.load(schematicName).orElse(null);
         if (schematic == null) return;
 
+        int totalInterval = interval.getAsInt();
         int chunkMinX = chunkX << 4;
         int chunkMinZ = chunkZ << 4;
         int chunkMaxX = chunkMinX + 15;

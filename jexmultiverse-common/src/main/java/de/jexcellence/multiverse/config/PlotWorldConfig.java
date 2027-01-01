@@ -2,19 +2,22 @@ package de.jexcellence.multiverse.config;
 
 import de.jexcellence.multiverse.generator.plot.PlotChunkGenerator;
 import de.jexcellence.multiverse.generator.plot.PlotDecor;
+import de.jexcellence.multiverse.generator.plot.PlotGrid;
 import de.jexcellence.multiverse.generator.plot.PlotLayer;
 import org.bukkit.Material;
 import org.bukkit.configuration.ConfigurationSection;
-import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
-import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 
 /**
@@ -30,6 +33,7 @@ import java.util.function.Consumer;
  * @param layers          terrain layers within plots
  * @param schematicOffset paste offset of plot schematics
  * @param decor           floor grid, road lights and corner posts ({@code decor} section)
+ * @param worldGrids      grids the owner set for single worlds by name ({@code worlds} section)
  *
  * @author JExcellence
  * @since 3.0.0
@@ -40,7 +44,8 @@ public record PlotWorldConfig(
         @NotNull Walls walls,
         @NotNull List<PlotLayer> layers,
         @NotNull SchematicOffset schematicOffset,
-        @NotNull PlotDecor decor
+        @NotNull PlotDecor decor,
+        @NotNull Map<String, PlotGrid> worldGrids
 ) {
 
     /**
@@ -69,7 +74,8 @@ public record PlotWorldConfig(
             new Walls(Material.STONE_BRICK_WALL, Material.STONE_BRICK_WALL, Material.MOSSY_STONE_BRICK_WALL),
             List.of(new PlotLayer(Material.DIRT, 1, 62), new PlotLayer(Material.GRASS_BLOCK, 63, 63)),
             new SchematicOffset(0, 1, 0),
-            PlotDecor.NONE);
+            PlotDecor.NONE,
+            Map.of());
 
     /**
      * Loads from {@code <dataFolder>/config.yml}. If the file is missing or the {@code plot-world} section is
@@ -104,23 +110,40 @@ public record PlotWorldConfig(
                 section.getInt("schematic-offset-z", DEFAULT.schematicOffset.z()));
         return new PlotWorldConfig(dimensions, reader.read(section, "road-material", DEFAULT.roadMaterial),
                 walls, layers(section, reader), offset,
-                PlotDecor.load(section.getConfigurationSection("decor"), warnings));
+                PlotDecor.load(section.getConfigurationSection("decor"), warnings),
+                worldGrids(section.getConfigurationSection("worlds"), warnings));
     }
 
-    /**
-     * Whether {@code config.yml} can be read. {@link #load} answers a broken file with the built-in values, which
-     * must not be stored for a world that was made with others.
-     *
-     * @param dataFolder the plugin data folder
-     * @return {@code false} if the file is missing or not valid YAML
-     */
-    public static boolean isReadable(@NotNull File dataFolder) {
-        try {
-            new YamlConfiguration().load(new File(dataFolder, "config.yml"));
-            return true;
-        } catch (IOException | InvalidConfigurationException e) {
-            return false;
+    private static @NotNull Map<String, PlotGrid> worldGrids(@Nullable ConfigurationSection worlds,
+                                                             @NotNull Consumer<String> warnings) {
+        if (worlds == null) {
+            return Map.of();
         }
+        var grids = new HashMap<String, PlotGrid>();
+        for (var name : worlds.getKeys(false)) {
+            var grid = new PlotGrid(worlds.getInt(name + ".plot-size"), worlds.getInt(name + ".road-width"));
+            if (grid.plotSize() < 1 || grid.roadWidth() < 1) {
+                warnings.accept("plot-world.worlds." + name + " needs plot-size and road-width, both at least 1");
+            } else {
+                grids.put(name, grid);
+            }
+        }
+        return Map.copyOf(grids);
+    }
+
+    /** All materials the surface of a road can have. */
+    public @NotNull Set<Material> roadSurfaces() {
+        var road = decor.road();
+        var surfaces = new HashSet<Material>(Arrays.asList(roadMaterial, decor.roadLight(), road.curb(),
+                road.centreLine(), road.hub().pad()));
+        for (var stripe : Arrays.asList(road.edge(), road.claimedEdge())) {
+            if (stripe != null) {
+                surfaces.add(stripe.first());
+                surfaces.add(stripe.second());
+            }
+        }
+        surfaces.remove(null);
+        return surfaces;
     }
 
     /**

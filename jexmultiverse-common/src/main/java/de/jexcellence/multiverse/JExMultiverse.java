@@ -35,6 +35,7 @@ import de.jexcellence.multiverse.listener.PlotProtectionListener;
 import de.jexcellence.multiverse.listener.PlotRoadListener;
 import de.jexcellence.multiverse.listener.WorldProtectionListener;
 import de.jexcellence.multiverse.listener.SelectionWandListener;
+import de.jexcellence.multiverse.service.PlotGridSurvey;
 import de.jexcellence.multiverse.service.PlotService;
 import de.jexcellence.multiverse.database.repository.MVWorldRepository;
 import de.jexcellence.multiverse.factory.WorldFactory;
@@ -333,6 +334,7 @@ public abstract class JExMultiverse {
             multiverseService.markReady();
         }
         plotService.loadAll().join();
+        new PlotGridSurvey(worldFactory, plotService, worldRepository, logger).storeMissingGrids().join();
         logger.info("Multiverse + plot services ready");
     }
 

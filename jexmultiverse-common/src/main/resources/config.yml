@@ -7,6 +7,17 @@
 #
 # To customize, edit this file and create a new plot world. Tweaks won't
 # retroactively change generated chunks.
+#
+# Worlds made by versions before this one did not store their plot size and
+# road width. They are read from the world's chunks at the first start. When
+# the log says that this was not certain, set them yourself. These numbers win
+# over stored ones, so a wrong value moves the plots of that world:
+#
+# plot-world:
+#   worlds:
+#     <world name>:
+#       plot-size: 79
+#       road-width: 5
 
 plot-world:
   # Edge length (in blocks) of each plot. Plots are square.

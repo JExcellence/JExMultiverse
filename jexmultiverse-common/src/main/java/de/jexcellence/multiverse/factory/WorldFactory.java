@@ -14,6 +14,7 @@ import de.jexcellence.multiverse.api.event.MVWorldUnloadedEvent;
 import de.jexcellence.multiverse.database.repository.MVWorldRepository;
 import de.jexcellence.multiverse.event.EventDispatch;
 import de.jexcellence.multiverse.generator.plot.PlotChunkGenerator;
+import de.jexcellence.multiverse.generator.plot.PlotGrid;
 import de.jexcellence.multiverse.generator.void_world.VoidChunkGenerator;
 import de.jexcellence.multiverse.service.SchematicService;
 import de.jexcellence.multiverse.spi.RuntimeWorldLoader;
@@ -81,7 +82,6 @@ public class WorldFactory {
     private final boolean folia = ServerDetector.detect() instanceof ServerType.Folia;
 
     private final ChunkGenerator voidGenerator;
-    private final ChunkGenerator plotGenerator;
     private final PlotWorldConfig plotConfig;
     private final SchematicService schematics;
 
@@ -154,14 +154,6 @@ public class WorldFactory {
         this.voidGenerator = new VoidChunkGenerator();
         this.plotConfig = PlotWorldConfig.load(plugin.getDataFolder(), problem -> logger.warn("Config: {}", problem));
         this.schematics = new SchematicService(plugin, logger, plotConfig);
-        this.plotGenerator = new PlotChunkGenerator(
-                new PlotChunkGenerator.Dimensions(plotConfig.plotSize(), plotConfig.roadWidth(),
-                        plotConfig.plotHeight(), plotConfig.wallHeight()),
-                plotConfig.roadMaterial(),
-                plotConfig.wallMaterialUnclaimed(),
-                plotConfig.layers(),
-                plotConfig.decor(),
-                null, null);
         logger.info("Plot generator: plot={}, road={}, height={}, road={}, wall={}, layers={}",
                 plotConfig.plotSize(), plotConfig.roadWidth(), plotConfig.plotHeight(),
                 plotConfig.roadMaterial(), plotConfig.wallMaterial(), plotConfig.layers().size());
@@ -523,8 +515,7 @@ public class WorldFactory {
     /**
      * Returns a chunk generator for the given world type, applying optional
      * per-world plot overrides + schematic. For non-PLOT types the overrides
-     * are ignored. The shared no-override no-schematic plot generator is
-     * reused as a fast path when none of the params are set.
+     * are ignored. Every world gets its own plot generator, see {@link #useGrid}.
      */
     public @Nullable ChunkGenerator getGeneratorForType(@NotNull MVWorldType type,
                                                          @Nullable Integer plotSizeOverride,
@@ -533,10 +524,6 @@ public class WorldFactory {
         return switch (type) {
             case VOID -> voidGenerator;
             case PLOT -> {
-                if (plotSizeOverride == null && roadWidthOverride == null
-                        && (schematicName == null || schematicName.isBlank())) {
-                    yield plotGenerator;
-                }
                 int ps = plotSizeOverride != null ? plotSizeOverride : plotConfig.plotSize();
                 int rw = roadWidthOverride != null ? roadWidthOverride : plotConfig.roadWidth();
                 yield new PlotChunkGenerator(
@@ -590,7 +577,8 @@ public class WorldFactory {
      * @return a future that completes when all worlds are loaded and adopted
      */
     public @NotNull CompletableFuture<Void> loadAllWorlds() {
-        return storePlotGrids().thenCompose(v -> repository.findAllAsync()).thenCompose(worlds -> {
+        return repository.findAllAsync().thenCompose(worlds -> CompletableFuture.allOf(worlds.stream()
+                .map(this::storeOwnGrid).toArray(CompletableFuture[]::new)).thenApply(v -> worlds)).thenCompose(worlds -> {
             if (worlds.isEmpty()) {
                 logger.info("No persisted worlds to load");
                 return CompletableFuture.completedFuture(null);
@@ -623,25 +611,34 @@ public class WorldFactory {
         });
     }
 
-    /**
-     * Stores the plot size and road width of plot worlds from older versions, which followed config.yml. Skipped while
-     * config.yml cannot be read, as the worlds would get the built-in numbers for good.
-     */
-    private @NotNull CompletableFuture<Void> storePlotGrids() {
-        if (!PlotWorldConfig.isReadable(plugin.getDataFolder())) {
-            logger.error("config.yml cannot be read, so the built-in plot size {} and road width {} are in use",
-                    plotConfig.plotSize(), plotConfig.roadWidth());
+    /** Stores the grids that the owner set in config.yml for single worlds. They win over stored ones. */
+    private @NotNull CompletableFuture<Void> storeOwnGrid(@NotNull MVWorld world) {
+        var grid = plotConfig.worldGrids().get(world.getIdentifier());
+        if (grid == null || world.getType() != MVWorldType.PLOT
+                || grid.equals(new PlotGrid(effectivePlotSize(world), effectiveRoadWidth(world)))
+                && world.getPlotSizeOverride() != null && world.getRoadWidthOverride() != null) {
             return CompletableFuture.completedFuture(null);
         }
-        return repository.storeMissingPlotGrid(plotConfig.plotSize(), plotConfig.roadWidth()).handle((stored, failure) -> {
-            if (failure != null) {
-                logger.error("Failed to store the plot size and road width of existing plot worlds", failure);
-            } else if (stored > 0) {
-                logger.info("Stored the current plot size {} and road width {} with {} existing plot world(s)",
-                        plotConfig.plotSize(), plotConfig.roadWidth(), stored);
-            }
+        world.setPlotSizeOverride(grid.plotSize());
+        world.setRoadWidthOverride(grid.roadWidth());
+        logger.info("World '{}' gets plot size {} and road width {} from plot-world.worlds in config.yml",
+                world.getIdentifier(), grid.plotSize(), grid.roadWidth());
+        return repository.storePlotGrid(world.getIdentifier(), grid).exceptionally(ex -> {
+            logger.error("Failed to store the grid of world '{}'", world.getIdentifier(), ex);
             return null;
         });
+    }
+
+    /** Gives an open plot world its grid, for its plots as well as for chunks made from now on. */
+    public void useGrid(@NotNull MVWorld world, @NotNull PlotGrid grid) {
+        world.setPlotSizeOverride(grid.plotSize());
+        world.setRoadWidthOverride(grid.roadWidth());
+        var live = Bukkit.getWorld(world.getIdentifier());
+        if (live != null && live.getGenerator() instanceof PlotChunkGenerator old
+                && getGeneratorForType(MVWorldType.PLOT, grid.plotSize(), grid.roadWidth(), world.getSchematicName())
+                        instanceof PlotChunkGenerator current) {
+            old.replaceWith(current);
+        }
     }
 
     /**
