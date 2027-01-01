@@ -10,14 +10,8 @@
 #
 # Worlds made by versions before this one did not store their plot size and
 # road width. They are read from the world's chunks at the first start. When
-# the log says that this was not certain, set them yourself. These numbers win
-# over stored ones, so a wrong value moves the plots of that world:
-#
-# plot-world:
-#   worlds:
-#     <world name>:
-#       plot-size: 79
-#       road-width: 5
+# the log says that this was not certain, set them yourself under `worlds` in
+# the section below.
 
 plot-world:
   # Edge length (in blocks) of each plot. Plots are square.
@@ -26,6 +20,14 @@ plot-world:
 
   # Width (in blocks) of the road grid separating plots.
   road-width: 5
+
+  # Plot size and road width of single worlds, by world name. These numbers win
+  # over the ones stored with the world, so a wrong value moves its plots.
+  # Only needed when the log asks for it.
+  # worlds:
+  #   plots:
+  #     plot-size: 79
+  #     road-width: 5
 
   # Y-coordinate of the plot surface. Layers below this are filled per the
   # `layers` list; above this is air.
