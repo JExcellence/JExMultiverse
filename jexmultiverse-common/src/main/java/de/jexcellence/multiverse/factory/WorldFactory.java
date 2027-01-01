@@ -297,6 +297,10 @@ public class WorldFactory {
      * empty folder of a disk that is not mounted counts as missing. Call on the main / global region thread.
      */
     public boolean isFolderMissing(@NotNull String name) {
+        return isNotOnDisk(name) && !isForeign(name);
+    }
+
+    private boolean isNotOnDisk(@NotNull String name) {
         return Bukkit.getWorld(name) == null && !looksLikeWorldFolder(resolveWorldFolder(name)) && !hasLevelData(name);
     }
 
@@ -671,10 +675,8 @@ public class WorldFactory {
         if (isResetUnfinished(mvWorld.getIdentifier())) {
             return CompletableFuture.completedFuture(Optional.empty());
         }
-        var foreign = isFolderMissing(mvWorld.getIdentifier())
-                ? foreignFolder(mvWorld.getIdentifier()) : Optional.<Path>empty();
-        if (foreign.isPresent()) {
-            logger.info("World '{}' lies in {}, its own plugin opens it", mvWorld.getIdentifier(), foreign.get());
+        if (isNotOnDisk(mvWorld.getIdentifier()) && !isFolderMissing(mvWorld.getIdentifier())) {
+            logger.info("World '{}' belongs to another plugin, which opens it", mvWorld.getIdentifier());
             return CompletableFuture.completedFuture(Optional.empty());
         }
         if (isFolderMissing(mvWorld.getIdentifier())) {
@@ -1098,22 +1100,22 @@ public class WorldFactory {
     }
 
     /**
-     * The folder of a world that another plugin keeps under its own namespace, such as {@code lumen:island}. Only that
-     * plugin can open it. Call on the main / global region thread.
+     * Whether another plugin keeps the world under its own namespace, such as {@code lumen:island}. Only that plugin
+     * can open it. Call on the main / global region thread.
      */
-    private @NotNull Optional<Path> foreignFolder(@NotNull String name) {
+    private boolean isForeign(@NotNull String name) {
         var minecraft = Bukkit.getWorlds().getFirst().getWorldPath().toAbsolutePath().normalize().getParent();
         if (minecraft == null || !NamespacedKey.MINECRAFT.equals(String.valueOf(minecraft.getFileName()))) {
-            return Optional.empty();
+            return false;
         }
         try (var namespaces = Files.list(minecraft.getParent())) {
             return namespaces.filter(namespace -> !namespace.equals(minecraft))
                     .flatMap(namespace -> Stream.of(namespace.resolve(keyOf(name)),
                             namespace.resolve(keyOf(name).replaceFirst("^" + Pattern.quote(namespace.getFileName() + "_"), ""))))
-                    .filter(WorldFactory::looksLikeWorldFolder).findFirst();
+                    .anyMatch(WorldFactory::looksLikeWorldFolder);
         } catch (IOException e) {
             logger.warn("Cannot list the worlds of other plugins: {}", e.getMessage());
-            return Optional.empty();
+            return false;
         }
     }
 
@@ -1267,7 +1269,7 @@ public class WorldFactory {
      * global region thread.
      */
     public boolean isResetUnfinished(@NotNull String name) {
-        return isFolderMissing(name) && looksLikeWorldFolder(asideOf(resolveWorldFolder(name)));
+        return isNotOnDisk(name) && looksLikeWorldFolder(asideOf(resolveWorldFolder(name)));
     }
 
     /** Moves the folder of a reset world aside in one step, so that a stopped server never leaves half a world. */
