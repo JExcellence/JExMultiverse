@@ -2,11 +2,9 @@ package de.jexcellence.multiverse.service;
 
 import de.jexcellence.jexplatform.logging.JExLogger;
 import de.jexcellence.jexplatform.scheduler.BukkitScheduler;
-import de.jexcellence.multiverse.api.MVWorldType;
 import de.jexcellence.multiverse.database.entity.MVWorld;
 import de.jexcellence.multiverse.database.repository.MVWorldRepository;
 import de.jexcellence.multiverse.factory.WorldFactory;
-import org.bukkit.World;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -50,12 +48,10 @@ class WorldRemovalTest {
     @Mock
     private JExLogger logger;
     @Mock
-    private MultiverseEdition edition;
-    @Mock
     private JavaPlugin plugin;
+    @Mock
+    private MVWorld row;
 
-    private final MVWorld row = MVWorld.builder().identifier(NAME).type(MVWorldType.PLOT)
-            .environment(World.Environment.NORMAL).build();
     private MultiverseService service;
 
     @BeforeEach
@@ -72,7 +68,7 @@ class WorldRemovalTest {
         when(worlds.loadWorld(row)).thenReturn(CompletableFuture.completedFuture(Optional.empty()));
         when(worlds.deleteWorldFiles(NAME, FOLDER)).thenReturn(CompletableFuture.completedFuture(true));
         when(repository.deleteWithPlots(NAME)).thenReturn(CompletableFuture.completedFuture(1));
-        service = new MultiverseService(edition, repository, worlds, logger, plugin, scheduler);
+        service = new MultiverseService(new MultiverseEdition.PremiumEdition(), repository, worlds, logger, plugin, scheduler);
         service.attachPlotService(plots);
         service.markReady();
     }
