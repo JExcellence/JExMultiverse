@@ -6,19 +6,31 @@ import de.jexcellence.multiverse.service.PlotFlag;
 import de.jexcellence.multiverse.service.PlotService;
 import de.jexcellence.multiverse.database.entity.Plot;
 import org.bukkit.Location;
+import org.bukkit.entity.AbstractVillager;
+import org.bukkit.entity.ArmorStand;
+import org.bukkit.entity.Enemy;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.Hanging;
+import org.bukkit.entity.Mob;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
+import org.bukkit.entity.Tameable;
+import org.bukkit.entity.Vehicle;
+import org.bukkit.event.Cancellable;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.hanging.HangingBreakByEntityEvent;
+import org.bukkit.event.player.PlayerArmorStandManipulateEvent;
 import org.bukkit.event.player.PlayerBucketEmptyEvent;
 import org.bukkit.event.player.PlayerBucketFillEvent;
+import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.vehicle.VehicleDamageEvent;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -27,7 +39,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Gates block / interaction events in PLOT worlds against plot ownership +
+ * Gates block, entity and interaction events in PLOT worlds against plot ownership +
  * the trusted/denied member lists. All checks are synchronous reads against
  * {@link PlotService}'s in-memory cache.
  *
@@ -101,6 +113,63 @@ public class PlotProtectionListener implements Listener {
         if (denyBuild(event.getPlayer(), block.getLocation())) {
             event.setCancelled(true);
         }
+    }
+
+    // ── Entities ────────────────────────────────────────────────────────────────
+
+    /** Cancels hits on protected entities by players who lack build rights where the entity is. */
+    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
+    public void onEntityDamage(@NotNull EntityDamageByEntityEvent event) {
+        denyOnEntity(event, attackerFrom(event.getDamager()), event.getEntity());
+    }
+
+    /** Cancels hits on boats and minecarts by players who lack build rights where the vehicle is. */
+    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
+    public void onVehicleDamage(@NotNull VehicleDamageEvent event) {
+        denyOnEntity(event, attackerFrom(event.getAttacker()), event.getVehicle());
+    }
+
+    /** Cancels the removal of item frames, paintings and leads by players who lack build rights there. */
+    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
+    public void onHangingBreak(@NotNull HangingBreakByEntityEvent event) {
+        denyOnEntity(event, attackerFrom(event.getRemover()), event.getEntity());
+    }
+
+    /** Cancels the use of protected entities by players who lack build rights there. Trading stays open to all. */
+    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
+    public void onInteractEntity(@NotNull PlayerInteractEntityEvent event) {
+        var entity = event.getRightClicked();
+        if (!(entity instanceof AbstractVillager) && !(entity instanceof ArmorStand)) {
+            denyOnEntity(event, event.getPlayer(), entity);
+        }
+    }
+
+    /** Cancels equipment changes of armour stands by players who lack build rights there. */
+    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
+    public void onArmorStand(@NotNull PlayerArmorStandManipulateEvent event) {
+        denyOnEntity(event, event.getPlayer(), event.getRightClicked());
+    }
+
+    private void denyOnEntity(@NotNull Cancellable event, @Nullable Player player, @NotNull Entity entity) {
+        if (player != null && isProtected(entity, player) && denyBuild(player, placeOf(entity))) {
+            event.setCancelled(true);
+        }
+    }
+
+    /** Monsters stay fair game, other plugins' displays and hitboxes stay usable, and pets obey their owner. */
+    private static boolean isProtected(@NotNull Entity entity, @NotNull Player player) {
+        if (entity instanceof Tameable pet && player.getUniqueId().equals(pet.getOwnerUniqueId())) {
+            return false;
+        }
+        return entity instanceof Hanging || entity instanceof ArmorStand || entity instanceof Vehicle
+                || (entity instanceof Mob && !(entity instanceof Enemy));
+    }
+
+    /** A frame on the outside of a plot hangs over the road, but belongs to the block that holds it. */
+    private static @NotNull Location placeOf(@NotNull Entity entity) {
+        return entity instanceof Hanging hanging
+                ? entity.getLocation().getBlock().getRelative(hanging.getAttachedFace()).getLocation()
+                : entity.getLocation();
     }
 
     // ── PvP ─────────────────────────────────────────────────────────────────────
@@ -185,7 +254,7 @@ public class PlotProtectionListener implements Listener {
     }
 
     /** Resolves the attacking player from a direct hit or a projectile's shooter. */
-    private static @Nullable Player attackerFrom(@NotNull Entity damager) {
+    private static @Nullable Player attackerFrom(@Nullable Entity damager) {
         if (damager instanceof Player player) {
             return player;
         }

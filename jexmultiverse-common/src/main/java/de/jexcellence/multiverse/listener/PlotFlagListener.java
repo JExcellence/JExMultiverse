@@ -4,6 +4,8 @@ import de.jexcellence.multiverse.service.PlotFlag;
 import de.jexcellence.multiverse.service.PlotService;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
+import org.bukkit.entity.ArmorStand;
+import org.bukkit.entity.Hanging;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Mob;
 import org.bukkit.event.EventHandler;
@@ -16,8 +18,10 @@ import org.bukkit.event.block.BlockFadeEvent;
 import org.bukkit.event.block.BlockFormEvent;
 import org.bukkit.event.block.BlockFromToEvent;
 import org.bukkit.event.entity.CreatureSpawnEvent;
+import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.hanging.HangingBreakEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.jetbrains.annotations.NotNull;
 
@@ -97,6 +101,26 @@ public class PlotFlagListener implements Listener {
     public void onBlockExplode(@NotNull BlockExplodeEvent event) {
         if (!plots.isPlotWorld(event.getBlock().getLocation())) return;
         event.blockList().removeIf(block -> plots.isSafeFromExplosions(block.getLocation()));
+    }
+
+    /** Keeps explosions from breaking item frames and paintings where they must leave blocks alone. */
+    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
+    public void onHangingExplode(@NotNull HangingBreakEvent event) {
+        if (event.getCause() == HangingBreakEvent.RemoveCause.EXPLOSION
+                && plots.isSafeFromExplosions(event.getEntity().getLocation())) {
+            event.setCancelled(true);
+        }
+    }
+
+    /** Keeps explosions from breaking armour stands and emptying frames where they must leave blocks alone. */
+    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
+    public void onExplosionDamage(@NotNull EntityDamageEvent event) {
+        var explosion = event.getCause() == EntityDamageEvent.DamageCause.ENTITY_EXPLOSION
+                || event.getCause() == EntityDamageEvent.DamageCause.BLOCK_EXPLOSION;
+        if (explosion && (event.getEntity() instanceof Hanging || event.getEntity() instanceof ArmorStand)
+                && plots.isSafeFromExplosions(event.getEntity().getLocation())) {
+            event.setCancelled(true);
+        }
     }
 
     // ── Fire spread / burn ──────────────────────────────────────────────────────
