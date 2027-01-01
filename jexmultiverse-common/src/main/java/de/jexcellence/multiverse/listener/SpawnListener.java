@@ -15,6 +15,7 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerRespawnEvent;
+import org.bukkit.event.world.WorldLoadEvent;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -45,6 +46,12 @@ public class SpawnListener implements Listener {
     }
 
     // ── Initial join spawn ──────────────────────────────────────────────────────
+
+    /** Takes up a managed world that its own plugin opens late, so that its rules count. */
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onWorldLoad(@NotNull WorldLoadEvent event) {
+        factory.worldOpened(event.getWorld());
+    }
 
     /**
      * Sends every joining player to the spawn, whether they left, crashed or were kicked by a

@@ -24,6 +24,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.Difficulty;
 import org.bukkit.GameRule;
 import org.bukkit.Location;
+import org.bukkit.NamespacedKey;
 import org.bukkit.World;
 import org.bukkit.WorldCreator;
 import org.bukkit.configuration.file.YamlConfiguration;
@@ -61,6 +62,7 @@ import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Factory responsible for creating, loading, caching, unloading, and deleting
@@ -669,6 +671,12 @@ public class WorldFactory {
         if (isResetUnfinished(mvWorld.getIdentifier())) {
             return CompletableFuture.completedFuture(Optional.empty());
         }
+        var foreign = isFolderMissing(mvWorld.getIdentifier())
+                ? foreignFolder(mvWorld.getIdentifier()) : Optional.<Path>empty();
+        if (foreign.isPresent()) {
+            logger.info("World '{}' lies in {}, its own plugin opens it", mvWorld.getIdentifier(), foreign.get());
+            return CompletableFuture.completedFuture(Optional.empty());
+        }
         if (isFolderMissing(mvWorld.getIdentifier())) {
             logger.error("World '{}' is not opened because its folder {} is missing. Nothing was created, its settings "
                             + "and plots are kept. Put the folder back and use '/mv load {}', or give the world up "
@@ -1055,8 +1063,8 @@ public class WorldFactory {
      * is derived from the primary world's layout: its parent is {@code <level>/dimensions/minecraft}
      * on 26.x, where {@link WorldCreator} places every world keyed {@code minecraft:<name>},
      * and the world container on older builds. Deriving both the copy target and the delete
-     * target from here is what keeps them identical to the folder the server loads. 26.x writes
-     * the folder in lower case, so that one is taken when only it exists.
+     * target from here is what keeps them identical to the folder the server loads. 26.x names
+     * the folder after the world's key, so that one is taken when only it exists.
      *
      * <p>Call on the main / global region thread.
      *
@@ -1076,8 +1084,37 @@ public class WorldFactory {
             parent = Bukkit.getWorldContainer().toPath().toAbsolutePath().normalize();
         }
         var folder = parent.resolve(name);
-        var lowerCase = parent.resolve(name.toLowerCase(Locale.ROOT));
-        return !Files.exists(folder) && Files.exists(lowerCase) ? lowerCase : folder;
+        var byKey = parent.resolve(keyOf(name));
+        return !Files.exists(folder) && Files.exists(byKey) ? byKey : folder;
+    }
+
+    /** The key the server gives a world: lower case, without spaces, and its own ones for the main world's nether and end. */
+    private static @NotNull String keyOf(@NotNull String name) {
+        try {
+            return new WorldCreator(name).key().getKey();
+        } catch (IllegalArgumentException e) {
+            return name;
+        }
+    }
+
+    /**
+     * The folder of a world that another plugin keeps under its own namespace, such as {@code lumen:island}. Only that
+     * plugin can open it. Call on the main / global region thread.
+     */
+    private @NotNull Optional<Path> foreignFolder(@NotNull String name) {
+        var minecraft = Bukkit.getWorlds().getFirst().getWorldPath().toAbsolutePath().normalize().getParent();
+        if (minecraft == null || !NamespacedKey.MINECRAFT.equals(String.valueOf(minecraft.getFileName()))) {
+            return Optional.empty();
+        }
+        try (var namespaces = Files.list(minecraft.getParent())) {
+            return namespaces.filter(namespace -> !namespace.equals(minecraft))
+                    .flatMap(namespace -> Stream.of(namespace.resolve(keyOf(name)),
+                            namespace.resolve(keyOf(name).replaceFirst("^" + Pattern.quote(namespace.getFileName() + "_"), ""))))
+                    .filter(WorldFactory::looksLikeWorldFolder).findFirst();
+        } catch (IOException e) {
+            logger.warn("Cannot list the worlds of other plugins: {}", e.getMessage());
+            return Optional.empty();
+        }
     }
 
     /**
@@ -1212,7 +1249,8 @@ public class WorldFactory {
 
     private boolean isOwnFolder(@NotNull String worldName, @NotNull Path folder) {
         var fileName = folder.getFileName();
-        if (fileName != null && fileName.toString().equalsIgnoreCase(worldName) && looksLikeWorldFolder(folder)) {
+        if (fileName != null && looksLikeWorldFolder(folder) && (fileName.toString().equalsIgnoreCase(worldName)
+                || fileName.toString().equals(worldName.toLowerCase(Locale.ROOT).replace(' ', '_')))) {
             return true;
         }
         logger.warn("Refusing to delete {} for world '{}': not a world folder of that name", folder, worldName);
@@ -1338,6 +1376,14 @@ public class WorldFactory {
      */
     public @NotNull Optional<MVWorld> getCachedWorld(@NotNull String identifier) {
         return Optional.ofNullable(worldCache.get(identifier));
+    }
+
+    /** Takes up a managed world that another plugin has opened. */
+    public void worldOpened(@NotNull World world) {
+        var row = closedWorlds.get(world.getName());
+        if (row != null) {
+            cacheWorld(row);
+        }
     }
 
     /** Returns a managed world by its identifier, whether it is open or not. */
