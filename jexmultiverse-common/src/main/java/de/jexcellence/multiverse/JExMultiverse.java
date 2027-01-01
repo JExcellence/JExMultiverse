@@ -2,9 +2,9 @@ package de.jexcellence.multiverse;
 
 import com.raindropcentral.commands.CommandFactory;
 import com.raindropcentral.commands.v2.argument.ArgumentTypeRegistry;
-import de.jexcellence.jehibernate.config.PropertyLoader;
 import de.jexcellence.jehibernate.core.JEHibernate;
 import de.jexcellence.jexplatform.JExPlatform;
+import de.jexcellence.jexplatform.database.DatabaseSettings;
 import de.jexcellence.jexplatform.logging.JExLogger;
 import de.jexcellence.jexplatform.logging.LogLevel;
 import de.jexcellence.jexplatform.schematic.edit.SchematicEditor;
@@ -283,8 +283,7 @@ public abstract class JExMultiverse {
 
         jeHibernate = JEHibernate.builder()
                 .configuration(config -> config.fromProperties(
-                        PropertyLoader.load(
-                                plugin.getDataFolder(), "database", "hibernate.properties")))
+                        DatabaseSettings.load(plugin.getDataFolder(), logger::warn)))
                 .scanPackages("de.jexcellence.multiverse.database")
                 .build();
 
