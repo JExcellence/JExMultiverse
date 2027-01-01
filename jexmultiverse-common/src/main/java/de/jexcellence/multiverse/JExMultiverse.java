@@ -163,6 +163,7 @@ public abstract class JExMultiverse {
                     registerCommands();
                     logger.info("[init] step 5/5 - listeners");
                     registerListeners();
+                    worldFactory.takeUpOpenWorlds();
                     announceWorldsReady();
                     logger.info("JExMultiverse {} Edition enabled", edition);
                 })
@@ -321,6 +322,8 @@ public abstract class JExMultiverse {
         // Late-bind plot service into the multiverse service so the public
         // API can answer plotOwnership / canBuild / getPlotFlag.
         multiverseService.attachPlotService(plotService);
+        var gridSurvey = new PlotGridSurvey(worldFactory, plotService, worldRepository, logger);
+        multiverseService.attachGridSurvey(gridSurvey);
 
         Bukkit.getServicesManager().register(
                 MultiverseProvider.class, multiverseService, plugin, ServicePriority.Normal);
@@ -330,12 +333,12 @@ public abstract class JExMultiverse {
             // After loading all persisted worlds, scan for and adopt companion worlds
             // that were created at runtime but not yet tracked by JExMultiverse
             multiverseService.adoptCompanionWorldsOnStartup().join();
+            plotService.loadAll().join();
+            multiverseService.finishResets().join();
+            gridSurvey.storeMissingGrids().join();
         } finally {
             multiverseService.markReady();
         }
-        plotService.loadAll().join();
-        multiverseService.finishResets().join();
-        new PlotGridSurvey(worldFactory, plotService, worldRepository, logger).storeMissingGrids().join();
         logger.info("Multiverse + plot services ready");
     }
 

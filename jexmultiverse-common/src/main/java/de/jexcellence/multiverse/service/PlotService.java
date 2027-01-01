@@ -278,9 +278,24 @@ public class PlotService {
     public boolean isRoadStructure(@NotNull Block block) {
         var location = block.getLocation();
         var config = worldFactory.plotConfig();
-        return isPlotWorld(location) && block.getY() <= config.plotHeight() + config.wallHeight()
+        int top = config.plotHeight() + config.wallHeight();
+        return isPlotWorld(location) && (block.getY() <= top
+                || (block.getY() == top + 1 && block.getType() == config.decor().cornerLight()))
                 && multiverseService.isRoadOrBorder(location) && !(isMergedStrip(location) && !config.roadSurfaces()
                         .contains(block.getWorld().getType(block.getX(), config.plotHeight(), block.getZ())));
+    }
+
+    /**
+     * Whether exactly one of two neighbouring blocks is on or above a road. What moves from one to the other leaves its
+     * plot, at any height. The strip between merged plots counts as plot.
+     */
+    public boolean crossesRoadEdge(@NotNull Block from, @NotNull Block to) {
+        var start = from.getLocation();
+        return isPlotWorld(start) && isOpenRoad(start) != isOpenRoad(to.getLocation());
+    }
+
+    private boolean isOpenRoad(@NotNull Location location) {
+        return multiverseService.isRoadOrBorder(location) && !isMergedStrip(location);
     }
 
     private boolean isMergedStrip(@NotNull Location location) {

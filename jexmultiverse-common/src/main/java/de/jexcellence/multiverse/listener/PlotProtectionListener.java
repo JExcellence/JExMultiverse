@@ -11,6 +11,7 @@ import org.bukkit.entity.AbstractVillager;
 import org.bukkit.entity.AreaEffectCloud;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Boat;
+import org.bukkit.entity.ChestBoat;
 import org.bukkit.entity.Enemy;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Hanging;
@@ -32,6 +33,7 @@ import org.bukkit.event.hanging.HangingBreakByEntityEvent;
 import org.bukkit.event.player.PlayerArmorStandManipulateEvent;
 import org.bukkit.event.player.PlayerBucketEmptyEvent;
 import org.bukkit.event.player.PlayerBucketFillEvent;
+import org.bukkit.event.player.PlayerFishEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -157,6 +159,14 @@ public class PlotProtectionListener implements Listener {
         }
     }
 
+    /** Cancels pulling protected entities with a fishing rod by players who lack build rights where the entity is. */
+    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
+    public void onFish(@NotNull PlayerFishEvent event) {
+        if (event.getState() == PlayerFishEvent.State.CAUGHT_ENTITY && event.getCaught() != null) {
+            denyOnEntity(event, event.getPlayer(), event.getCaught());
+        }
+    }
+
     /** Cancels equipment changes of armour stands by players who lack build rights there. */
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onArmorStand(@NotNull PlayerArmorStandManipulateEvent event) {
@@ -178,6 +188,7 @@ public class PlotProtectionListener implements Listener {
     private boolean isMounting(@NotNull Player player, @NotNull EquipmentSlot hand, @NotNull Entity entity) {
         var item = player.getInventory().getItem(hand).getType();
         if (player.isSneaking() || item == Material.LEAD || item == Material.NAME_TAG || item == Material.SHEARS
+                || (entity instanceof ChestBoat && !entity.isEmpty())
                 || plots.getPlotAt(entity.getLocation()).isPresent()) {
             return false;
         }

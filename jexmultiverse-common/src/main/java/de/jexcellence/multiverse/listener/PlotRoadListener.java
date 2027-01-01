@@ -8,6 +8,7 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockFromToEvent;
+import org.bukkit.event.block.BlockPistonEvent;
 import org.bukkit.event.block.BlockPistonExtendEvent;
 import org.bukkit.event.block.BlockPistonRetractEvent;
 import org.bukkit.event.entity.EntityChangeBlockEvent;
@@ -28,16 +29,23 @@ public class PlotRoadListener implements Listener {
         this.plots = plots;
     }
 
-    /** Stops a piston that would push or break a road or border block. */
+    /** Stops a piston that would push or break a road or border block, or push anything from a plot over the road. */
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onPistonExtend(@NotNull BlockPistonExtendEvent event) {
-        keep(event, event.getBlocks());
+        keepPiston(event, event.getBlocks());
     }
 
-    /** Stops a sticky piston that would pull a road or border block. */
+    /** Stops a sticky piston that would pull a road or border block, or anything between a plot and the road. */
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onPistonRetract(@NotNull BlockPistonRetractEvent event) {
-        keep(event, event.getBlocks());
+        keepPiston(event, event.getBlocks());
+    }
+
+    private void keepPiston(@NotNull BlockPistonEvent event, @NotNull List<Block> blocks) {
+        keep(event, blocks);
+        if (blocks.stream().anyMatch(block -> plots.crossesRoadEdge(block, block.getRelative(event.getDirection())))) {
+            event.setCancelled(true);
+        }
     }
 
     /** Stops withers and endermen that would take a road or border block. */

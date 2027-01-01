@@ -22,8 +22,8 @@ plot-world:
   road-width: 5
 
   # Plot size and road width of single worlds, by world name. These numbers win
-  # over the ones stored with the world, so a wrong value moves its plots.
-  # Only needed when the log asks for it.
+  # over the ones stored with the world, so a wrong value moves its plots, and
+  # /mv create takes no others. Only needed when the log asks for it.
   # worlds:
   #   plots:
   #     plot-size: 79

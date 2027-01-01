@@ -84,11 +84,17 @@ public class PlotRepository extends AbstractCrudRepository<Plot, Long> {
      * Deletes all plots of a world with their members and flags, in one transaction: all of them or none.
      *
      * @param world the world name
-     * @return a future with the number of deleted plots, failed when nothing was deleted
+     * @return a future with the number of deleted plots, once that is on the disk
      */
     public @NotNull CompletableFuture<Integer> deleteInWorld(@NotNull String world) {
-        return CompletableFuture.supplyAsync(() -> executeInTransaction(em -> deletePlots(em, world)),
-                getExecutorService());
+        return CompletableFuture.supplyAsync(() -> {
+            int deleted = executeInTransaction(em -> deletePlots(em, world));
+            DiskFlush.afterCommit(work -> executeInTransaction(em -> {
+                work.accept(em);
+                return null;
+            }));
+            return deleted;
+        }, getExecutorService());
     }
 
     static int deletePlots(@NotNull EntityManager em, @NotNull String world) {
