@@ -11,6 +11,7 @@ import org.bukkit.entity.AbstractVillager;
 import org.bukkit.entity.AreaEffectCloud;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Boat;
+import org.bukkit.entity.ChestBoat;
 import org.bukkit.entity.Enemy;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Hanging;
@@ -187,6 +188,7 @@ public class PlotProtectionListener implements Listener {
     private boolean isMounting(@NotNull Player player, @NotNull EquipmentSlot hand, @NotNull Entity entity) {
         var item = player.getInventory().getItem(hand).getType();
         if (player.isSneaking() || item == Material.LEAD || item == Material.NAME_TAG || item == Material.SHEARS
+                || (entity instanceof ChestBoat && !entity.isEmpty())
                 || plots.getPlotAt(entity.getLocation()).isPresent()) {
             return false;
         }

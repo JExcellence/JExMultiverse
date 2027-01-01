@@ -147,6 +147,7 @@ public class WorldFactory {
     private static final String RESET_ASIDE = ".reset-aside";
     private static final String RESET_DONE = ".reset-done";
     private static final String DELETE_ASIDE = ".delete-aside";
+    private static final List<String> ASIDE_ENDINGS = List.of(DELETE_ASIDE, RESET_ASIDE, RESET_DONE);
 
     /** Names a new world can have: one folder, on every system, that is not the one around it. */
     private static final Pattern SAFE_NAME = Pattern.compile("[A-Za-z0-9_-][A-Za-z0-9_ .-]{0,62}[A-Za-z0-9_-]|[A-Za-z0-9_-]");
@@ -305,8 +306,12 @@ public class WorldFactory {
      */
     public boolean isNameAllowed(@NotNull String name) {
         if (SAFE_NAME.matcher(name).matches()
-                && Stream.of(RESET_ASIDE, RESET_DONE, DELETE_ASIDE).noneMatch(name.toLowerCase(Locale.ROOT)::endsWith)) {
-            return true;
+                && ASIDE_ENDINGS.stream().noneMatch(name.toLowerCase(Locale.ROOT)::endsWith)) {
+            var other = getKnownWorlds().stream().map(MVWorld::getIdentifier)
+                    .filter(known -> !known.equals(name) && keyOf(known).equals(keyOf(name))).findFirst();
+            other.ifPresent(known -> logger.warn("'{}' cannot be the name of a world: the server keeps it in the same "
+                    + "folder as '{}'", name, known));
+            return other.isEmpty();
         }
         logger.warn("'{}' cannot be the name of a world. Use up to 64 letters, digits, spaces, '_', '-' and '.', "
                 + "with no space or dot at the start or end", name);
@@ -1266,7 +1271,7 @@ public class WorldFactory {
      */
     public @NotNull CompletableFuture<Boolean> deleteWorldFiles(@NotNull String worldName, @NotNull Path folder) {
         var result = deleteFolder(worldName, folder);
-        for (var ending : List.of(DELETE_ASIDE, RESET_ASIDE, RESET_DONE)) {
+        for (var ending : ASIDE_ENDINGS) {
             var aside = besides(folder, ending);
             if (Files.exists(aside)) {
                 result = result.thenCombine(deleteAttempt(worldName, aside, 1), Boolean::logicalAnd);
@@ -1306,11 +1311,41 @@ public class WorldFactory {
             logger.warn("Refusing to delete {} for world '{}': not a world folder of that name", folder, worldName);
             return false;
         }
-        var other = otherWorldIn(worldName, folder);
+        var other = getKnownWorlds().stream().map(MVWorld::getIdentifier)
+                .filter(known -> !known.equals(worldName) && resolveWorldFolder(known).equals(folder)).findFirst()
+                .orElseGet(() -> otherWorldIn(worldName, folder));
         if (other != null) {
-            logger.warn("Refusing to delete {} for world '{}': it holds the open world '{}'", folder, worldName, other);
+            logger.warn("Refusing to delete {} for world '{}': it also belongs to world '{}'", folder, worldName, other);
         }
         return other == null;
+    }
+
+    /** Whether a managed world has this very folder as its own, as one with such a name from an older version can. */
+    private boolean isManagedFolder(@NotNull Path folder) {
+        return getKnownWorlds().stream().anyMatch(world -> resolveWorldFolder(world.getIdentifier()).equals(folder));
+    }
+
+    /**
+     * Renames what a deleted world of this name left behind, before a new world takes the name. It would be taken for
+     * the new world's own land otherwise. Call on the main / global region thread.
+     *
+     * @throws UncheckedIOException when a folder cannot be renamed; the new world must not be made then
+     */
+    public void retireLeftovers(@NotNull String name) {
+        ASIDE_ENDINGS.forEach(ending -> retire(besides(resolveWorldFolder(name), ending), name));
+    }
+
+    private void retire(@NotNull Path leftover, @NotNull String name) {
+        if (!Files.exists(leftover) || isManagedFolder(leftover)) {
+            return;
+        }
+        var target = leftover.resolveSibling(leftover.getFileName() + ".unused-" + System.currentTimeMillis());
+        try {
+            Files.move(leftover, target);
+        } catch (IOException e) {
+            throw new UncheckedIOException("cannot rename " + leftover, e);
+        }
+        logger.warn("{} was left from an earlier world '{}'. It is now {} and can be deleted", leftover, name, target);
     }
 
     /** The name of another open world whose files lie in the folder, seen through links. */
@@ -1425,7 +1460,15 @@ public class WorldFactory {
         var folder = resolveWorldFolder(name);
         var aside = asideOf(folder);
         var done = besides(folder, RESET_DONE);
-        if (!looksLikeWorldFolder(folder) || (!Files.exists(aside) && !Files.exists(done))) {
+        if (looksLikeWorldFolder(folder)) {
+            try {
+                retire(besides(folder, DELETE_ASIDE), name);
+            } catch (UncheckedIOException e) {
+                logger.warn("World '{}': {}. Move it away by hand", name, e.getMessage());
+            }
+        }
+        if (!looksLikeWorldFolder(folder) || isManagedFolder(aside) || isManagedFolder(done)
+                || (!Files.exists(aside) && !Files.exists(done))) {
             return CompletableFuture.completedFuture(true);
         }
         if (Files.exists(aside.resolve(RESET_FAILED))) {
@@ -1463,18 +1506,27 @@ public class WorldFactory {
                 : CompletableFuture.delayedExecutor(DELETE_RETRY_DELAY_MS, TimeUnit.MILLISECONDS);
     }
 
+    /** Whether nothing but folders lies in the folder. */
     private static boolean isEmptyFolder(@NotNull Path folder) {
-        try (var entries = Files.list(folder)) {
-            return entries.findAny().isEmpty();
-        } catch (IOException e) {
+        try (var entries = Files.walk(folder)) {
+            return entries.allMatch(entry -> Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS));
+        } catch (IOException | UncheckedIOException e) {
             return false;
         }
     }
 
+    /** An empty {@code region} or {@code data} folder, such as the place of a disk that is not mounted, is no world. */
     private static boolean looksLikeWorldFolder(@NotNull Path folder) {
-        return Files.isDirectory(folder.resolve("region"))
-                || Files.isDirectory(folder.resolve("data"))
+        return hasEntries(folder.resolve("region")) || hasEntries(folder.resolve("data"))
                 || Files.isRegularFile(folder.resolve("level.dat"));
+    }
+
+    private static boolean hasEntries(@NotNull Path folder) {
+        try (var entries = Files.list(folder)) {
+            return entries.findAny().isPresent();
+        } catch (IOException e) {
+            return Files.isDirectory(folder);
+        }
     }
 
     private @NotNull CompletableFuture<Boolean> deleteAttempt(@NotNull String worldName,

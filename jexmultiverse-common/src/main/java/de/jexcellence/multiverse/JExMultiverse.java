@@ -333,12 +333,12 @@ public abstract class JExMultiverse {
             // After loading all persisted worlds, scan for and adopt companion worlds
             // that were created at runtime but not yet tracked by JExMultiverse
             multiverseService.adoptCompanionWorldsOnStartup().join();
+            plotService.loadAll().join();
+            multiverseService.finishResets().join();
+            gridSurvey.storeMissingGrids().join();
         } finally {
             multiverseService.markReady();
         }
-        plotService.loadAll().join();
-        multiverseService.finishResets().join();
-        gridSurvey.storeMissingGrids().join();
         logger.info("Multiverse + plot services ready");
     }
 

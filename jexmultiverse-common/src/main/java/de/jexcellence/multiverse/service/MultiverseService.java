@@ -246,6 +246,13 @@ public class MultiverseService implements MultiverseProvider {
         final var grid = own != null ? own : new PlotGrid(
                 Objects.requireNonNullElse(plotSizeOverride, defaults.plotSize()),
                 Objects.requireNonNullElse(roadWidthOverride, defaults.roadWidth()));
+        if (isPlot && own != null && worldFactory.getKnownWorld(name).isEmpty()
+                && ((plotSizeOverride != null && plotSizeOverride != own.plotSize())
+                || (roadWidthOverride != null && roadWidthOverride != own.roadWidth()))) {
+            logger.warn("World '{}' is not created with plot size {} and road width {}: plot-world.worlds in config.yml "
+                            + "holds {} and {} for it", name, plotSizeOverride, roadWidthOverride, own.plotSize(), own.roadWidth());
+            return CompletableFuture.completedFuture(Optional.empty());
+        }
         if (isPlot && own != null) {
             logger.info("World '{}' uses plot size {} and road width {} from plot-world.worlds in config.yml",
                     name, own.plotSize(), own.roadWidth());
@@ -378,6 +385,7 @@ public class MultiverseService implements MultiverseProvider {
                          @NotNull CompletableFuture<Optional<MVWorld>> future) {
         try {
             if (!worldFactory.isOnDisk(spec.name())) {
+                worldFactory.retireLeftovers(spec.name());
                 openAndPersist(spec, future);
                 return;
             }
@@ -387,6 +395,7 @@ public class MultiverseService implements MultiverseProvider {
                 future.complete(Optional.empty());
                 return;
             }
+            worldFactory.retireLeftovers(spec.name());
             openAndPersist(hasOwnGrid(spec.name()) ? spec : spec.withoutGrid(), future);
         } catch (RuntimeException e) {
             future.completeExceptionally(e);
@@ -966,7 +975,13 @@ public class MultiverseService implements MultiverseProvider {
             @NotNull final String source,
             @NotNull final String target) {
         var plan = new CompletableFuture<Optional<ClonePlan>>();
-        scheduler.runSync(() -> plan.complete(prepareClone(source, target)));
+        scheduler.runSync(() -> {
+            try {
+                plan.complete(prepareClone(source, target));
+            } catch (RuntimeException e) {
+                plan.completeExceptionally(e);
+            }
+        });
         return plan
                 .thenCompose(prepared -> prepared.isEmpty()
                         ? CompletableFuture.completedFuture(Optional.<MVWorldSnapshot>empty())
@@ -991,6 +1006,7 @@ public class MultiverseService implements MultiverseProvider {
      * @return the plan, or empty when the source cannot be taken offline
      */
     private @NotNull Optional<ClonePlan> prepareClone(@NotNull String source, @NotNull String target) {
+        worldFactory.retireLeftovers(target);
         var sourceFolder = worldFactory.resolveWorldFolder(source);
         var targetFolder = worldFactory.resolveWorldFolder(target);
         var live = Bukkit.getWorld(source);
@@ -1746,6 +1762,7 @@ public class MultiverseService implements MultiverseProvider {
             }
 
             // World not in database - create new record
+            worldFactory.retireLeftovers(worldName);
             final var spawn = worldFactory.getDefaultSpawnForType(bukkitWorld, type);
             final var grid = type == MVWorldType.PLOT ? worldFactory.plotConfig().worldGrids().get(worldName) : null;
             final var mvWorld = MVWorld.builder()

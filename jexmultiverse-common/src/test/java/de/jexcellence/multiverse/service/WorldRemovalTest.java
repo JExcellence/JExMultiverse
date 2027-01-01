@@ -101,6 +101,11 @@ class WorldRemovalTest {
 
         assertFalse(service.deleteWorld(NAME).join());
 
+        var order = inOrder(worlds, repository);
+        order.verify(worlds).moveAsideForDeletion(FOLDER);
+        order.verify(repository).deleteWithPlots(NAME);
+        order.verify(worlds).putBackDeleted(FOLDER);
+        order.verify(worlds).loadWorld(row);
         verify(plots, never()).forgetPlotsInWorld(anyString());
         verify(worlds, never()).deleteWorldFiles(anyString(), any());
         verify(worlds).loadWorld(row);
