@@ -1,6 +1,7 @@
 package de.jexcellence.multiverse.database;
 
 import org.h2.Driver;
+import org.h2.api.ErrorCode;
 import org.jetbrains.annotations.NotNull;
 
 import java.sql.Connection;
@@ -25,7 +26,8 @@ public final class LeftoverTransactions {
 
     /**
      * Opens the H2 file once and closes it again, so that the next opening finds no unfinished transaction. Does nothing
-     * for other databases, for H2 in memory and for an H2 server.
+     * for other databases, for H2 in memory and for an H2 server. The driver is used directly because
+     * {@link java.sql.DriverManager} does not see one that only this plugin loads.
      *
      * @param settings the settings the database is opened with afterwards
      * @throws SQLException when the file cannot be opened
@@ -35,14 +37,36 @@ public final class LeftoverTransactions {
         if (!"H2".equalsIgnoreCase(settings.getProperty("database.type")) || !isFile(url)) {
             return;
         }
+        try (Connection connection = new Driver().connect(url, login(settings))) {
+            shutDown(connection);
+        }
+    }
+
+    /** Leaves out what is not set, because the address may hold the login and H2 refuses to get it twice. */
+    private static Properties login(Properties settings) {
         Properties login = new Properties();
-        login.setProperty("user", settings.getProperty("h2.username", ""));
-        login.setProperty("password", settings.getProperty("h2.password", ""));
-        // DriverManager does not see a driver that only this plugin loads.
-        try (Connection connection = new Driver().connect(url, login);
-             Statement statement = connection.createStatement()) {
-            // Closing alone leaves the file open when the address has a DB_CLOSE_DELAY.
+        String user = settings.getProperty("h2.username");
+        String password = settings.getProperty("h2.password");
+        if (user != null) {
+            login.setProperty("user", user);
+        }
+        if (password != null) {
+            login.setProperty("password", password);
+        }
+        return login;
+    }
+
+    /**
+     * Closes the file also when a {@code DB_CLOSE_DELAY} would keep it open after the last connection. Only an H2 admin
+     * may do that; for everybody else closing the connection has to do.
+     */
+    private static void shutDown(Connection connection) throws SQLException {
+        try (Statement statement = connection.createStatement()) {
             statement.execute("SHUTDOWN");
+        } catch (SQLException refused) {
+            if (refused.getErrorCode() != ErrorCode.ADMIN_RIGHTS_REQUIRED) {
+                throw refused;
+            }
         }
     }
 
