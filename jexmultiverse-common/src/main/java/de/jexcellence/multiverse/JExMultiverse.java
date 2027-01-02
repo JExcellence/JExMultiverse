@@ -5,6 +5,7 @@ import com.raindropcentral.commands.v2.argument.ArgumentTypeRegistry;
 import de.jexcellence.jehibernate.core.JEHibernate;
 import de.jexcellence.jexplatform.JExPlatform;
 import de.jexcellence.jexplatform.database.DatabaseSettings;
+import de.jexcellence.jexplatform.database.LeftoverTransactions;
 import de.jexcellence.jexplatform.logging.JExLogger;
 import de.jexcellence.jexplatform.logging.LogLevel;
 import de.jexcellence.jexplatform.schematic.edit.SchematicEditor;
@@ -47,6 +48,7 @@ import de.jexcellence.multiverse.view.PlotMenuView;
 import me.devnatan.inventoryframework.ViewFrame;
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Properties;
 import org.bukkit.Bukkit;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.ServicePriority;
@@ -281,9 +283,10 @@ public abstract class JExMultiverse {
         saveDefaultResource("commands/spawn.yml");
         saveDefaultResource("commands/plot.yml");
 
+        Properties settings = DatabaseSettings.load(plugin.getDataFolder(), logger::warn);
+        LeftoverTransactions.clear(settings, logger::warn);
         jeHibernate = JEHibernate.builder()
-                .configuration(config -> config.fromProperties(
-                        DatabaseSettings.load(plugin.getDataFolder(), logger::warn)))
+                .configuration(config -> config.fromProperties(settings))
                 .scanPackages("de.jexcellence.multiverse.database")
                 .build();
 
