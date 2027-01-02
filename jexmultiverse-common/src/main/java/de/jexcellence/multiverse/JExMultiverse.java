@@ -15,6 +15,7 @@ import de.jexcellence.jexplatform.utility.workload.WorkloadExecutor;
 import de.jexcellence.multiverse.api.MultiverseProvider;
 import de.jexcellence.multiverse.api.event.MVWorldsReadyEvent;
 import de.jexcellence.multiverse.config.SpawnAliasUpdate;
+import de.jexcellence.multiverse.database.LeftoverTransactions;
 import de.jexcellence.multiverse.database.entity.MVWorld;
 import de.jexcellence.multiverse.event.EventDispatch;
 import de.jexcellence.multiverse.command.EnvironmentArgumentType;
@@ -50,7 +51,9 @@ import de.jexcellence.multiverse.view.PlotMenuView;
 import me.devnatan.inventoryframework.ViewFrame;
 import java.io.File;
 import java.io.IOException;
+import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Properties;
 import org.bukkit.Bukkit;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.ServicePriority;
@@ -276,9 +279,14 @@ public abstract class JExMultiverse {
         updateSpawnAliases();
         saveDefaultResource("commands/plot.yml");
 
+        Properties settings = DatabaseSettings.load(plugin.getDataFolder(), logger::warn);
+        try {
+            LeftoverTransactions.clear(settings);
+        } catch (SQLException ex) {
+            logger.warn("Could not look for unfinished writes in the database: {}", ex.getMessage());
+        }
         jeHibernate = JEHibernate.builder()
-                .configuration(config -> config.fromProperties(
-                        DatabaseSettings.load(plugin.getDataFolder(), logger::warn)))
+                .configuration(config -> config.fromProperties(settings))
                 .scanPackages("de.jexcellence.multiverse.database")
                 .build();
 
