@@ -2,6 +2,7 @@ package de.jexcellence.multiverse.database.repository;
 
 import de.jexcellence.jehibernate.repository.base.AbstractCrudRepository;
 import de.jexcellence.multiverse.database.entity.MVWorld;
+import de.jexcellence.multiverse.generator.plot.PlotGrid;
 import jakarta.persistence.EntityManagerFactory;
 import org.jetbrains.annotations.NotNull;
 
@@ -81,6 +82,23 @@ public class MVWorldRepository extends AbstractCrudRepository<MVWorld, Long> {
     }
 
     /**
+     * Stores the grid of a plot world.
+     *
+     * @param identifier the world identifier
+     * @param grid       its plot size and road width
+     * @return a {@link CompletableFuture} that completes when the grid is stored
+     */
+    public @NotNull CompletableFuture<Void> storePlotGrid(@NotNull String identifier, @NotNull PlotGrid grid) {
+        return CompletableFuture.runAsync(() -> executeInTransaction(em -> em.createQuery(
+                        "update MVWorld w set w.plotSizeOverride = :plotSize, w.roadWidthOverride = :roadWidth "
+                                + "where w.identifier = :identifier")
+                .setParameter("plotSize", grid.plotSize())
+                .setParameter("roadWidth", grid.roadWidth())
+                .setParameter("identifier", identifier)
+                .executeUpdate()), getExecutorService());
+    }
+
+    /**
      * Persists a world asynchronously, creating it if new or updating it if it already has an ID.
      *
      * @param world the {@link MVWorld} to save
@@ -94,16 +112,25 @@ public class MVWorldRepository extends AbstractCrudRepository<MVWorld, Long> {
     }
 
     /**
-     * Deletes a world by its identifier asynchronously.
+     * Deletes a world with all its plots, their members and their flags, in one transaction: all of it or nothing.
      *
      * @param identifier the unique identifier of the world to delete
-     * @return a {@link CompletableFuture} resolving to {@code true} if deleted, {@code false} if not found
+     * @return a {@link CompletableFuture} with the number of deleted plots, once that is on the disk
      */
-    public @NotNull CompletableFuture<Boolean> deleteByIdentifier(@NotNull String identifier) {
-        return findByIdentifierAsync(identifier)
-                .thenCompose(opt -> opt
-                        .map(world -> deleteAsync(world.getId()).thenApply(v -> true))
-                        .orElseGet(() -> CompletableFuture.completedFuture(false)));
+    public @NotNull CompletableFuture<Integer> deleteWithPlots(@NotNull String identifier) {
+        return CompletableFuture.supplyAsync(() -> {
+            int deleted = executeInTransaction(em -> {
+                int plots = PlotRepository.deletePlots(em, identifier);
+                em.createQuery("delete from MVWorld w where w.identifier = :identifier")
+                        .setParameter("identifier", identifier).executeUpdate();
+                return plots;
+            });
+            DiskFlush.afterCommit(work -> executeInTransaction(em -> {
+                work.accept(em);
+                return null;
+            }));
+            return deleted;
+        }, getExecutorService());
     }
 
     /**

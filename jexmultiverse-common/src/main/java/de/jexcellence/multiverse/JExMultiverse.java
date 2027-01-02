@@ -31,8 +31,10 @@ import de.jexcellence.multiverse.database.repository.PlotMemberRepository;
 import de.jexcellence.multiverse.database.repository.PlotRepository;
 import de.jexcellence.multiverse.listener.PlotFlagListener;
 import de.jexcellence.multiverse.listener.PlotProtectionListener;
+import de.jexcellence.multiverse.listener.PlotRoadListener;
 import de.jexcellence.multiverse.listener.WorldProtectionListener;
 import de.jexcellence.multiverse.listener.SelectionWandListener;
+import de.jexcellence.multiverse.service.PlotGridSurvey;
 import de.jexcellence.multiverse.service.PlotService;
 import de.jexcellence.multiverse.database.repository.MVWorldRepository;
 import de.jexcellence.multiverse.factory.WorldFactory;
@@ -161,6 +163,7 @@ public abstract class JExMultiverse {
                     registerCommands();
                     logger.info("[init] step 5/5 - listeners");
                     registerListeners();
+                    worldFactory.takeUpOpenWorlds();
                     announceWorldsReady();
                     logger.info("JExMultiverse {} Edition enabled", edition);
                 })
@@ -320,6 +323,8 @@ public abstract class JExMultiverse {
         // Late-bind plot service into the multiverse service so the public
         // API can answer plotOwnership / canBuild / getPlotFlag.
         multiverseService.attachPlotService(plotService);
+        var gridSurvey = new PlotGridSurvey(worldFactory, plotService, worldRepository, logger);
+        multiverseService.attachGridSurvey(gridSurvey);
 
         Bukkit.getServicesManager().register(
                 MultiverseProvider.class, multiverseService, plugin, ServicePriority.Normal);
@@ -329,10 +334,12 @@ public abstract class JExMultiverse {
             // After loading all persisted worlds, scan for and adopt companion worlds
             // that were created at runtime but not yet tracked by JExMultiverse
             multiverseService.adoptCompanionWorldsOnStartup().join();
+            plotService.loadAll().join();
+            multiverseService.finishResets().join();
+            gridSurvey.storeMissingGrids().join();
         } finally {
             multiverseService.markReady();
         }
-        plotService.loadAll().join();
         logger.info("Multiverse + plot services ready");
     }
 
@@ -446,6 +453,7 @@ public abstract class JExMultiverse {
         pm.registerEvents(new SpawnListener(worldFactory, logger), plugin);
         pm.registerEvents(new PlotProtectionListener(plotService, multiverseService), plugin);
         pm.registerEvents(new PlotFlagListener(plotService), plugin);
+        pm.registerEvents(new PlotRoadListener(plotService), plugin);
         pm.registerEvents(new SelectionWandListener(selectionService), plugin);
         pm.registerEvents(multiverseService.buildMode(), plugin);
         pm.registerEvents(new WorldProtectionListener(
