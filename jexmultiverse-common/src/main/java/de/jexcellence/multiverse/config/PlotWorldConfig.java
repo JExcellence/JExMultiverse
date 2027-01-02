@@ -1,14 +1,20 @@
 package de.jexcellence.multiverse.config;
 
+import de.jexcellence.multiverse.generator.plot.PlotGrid;
 import de.jexcellence.multiverse.generator.plot.PlotLayer;
 import org.bukkit.Material;
+import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Consumer;
 
 /**
  * Plot-world generation parameters loaded from {@code config.yml}.
@@ -31,6 +37,7 @@ import java.util.Map;
  * @param schematicOffsetX     X offset for schematic pastes, relative to plot NW corner
  * @param schematicOffsetY     Y offset for schematic pastes, relative to plotHeight
  * @param schematicOffsetZ     Z offset for schematic pastes, relative to plot NW corner
+ * @param worldGrids           grids the owner set for single worlds by name ({@code worlds} section)
  *
  * @author JExcellence
  * @since 3.0.0
@@ -47,7 +54,8 @@ public record PlotWorldConfig(
         @NotNull List<PlotLayer> layers,
         int schematicOffsetX,
         int schematicOffsetY,
-        int schematicOffsetZ
+        int schematicOffsetZ,
+        @NotNull Map<String, PlotGrid> worldGrids
 ) {
 
     private static final PlotWorldConfig DEFAULT = new PlotWorldConfig(
@@ -60,14 +68,18 @@ public record PlotWorldConfig(
                     new PlotLayer(Material.DIRT, 1, 62),
                     new PlotLayer(Material.GRASS_BLOCK, 63, 63)
             ),
-            0, 1, 0
+            0, 1, 0,
+            Map.of()
     );
 
     /**
      * Loads from {@code <dataFolder>/config.yml}. If the file is missing or
      * the {@code plot-world} section is absent, returns the built-in default.
+     *
+     * @param dataFolder the plugin data folder
+     * @param warnings   receives one line per entry of {@code worlds} that could not be read
      */
-    public static @NotNull PlotWorldConfig load(@NotNull File dataFolder) {
+    public static @NotNull PlotWorldConfig load(@NotNull File dataFolder, @NotNull Consumer<String> warnings) {
         var file = new File(dataFolder, "config.yml");
         if (!file.exists()) return DEFAULT;
 
@@ -104,7 +116,30 @@ public record PlotWorldConfig(
 
         return new PlotWorldConfig(plotSize, roadWidth, plotHeight, wallHeight,
                 roadMat, legacyWall, unclaimedWall, claimedWall, layers,
-                offX, offY, offZ);
+                offX, offY, offZ,
+                worldGrids(section.getConfigurationSection("worlds"), warnings));
+    }
+
+    private static @NotNull Map<String, PlotGrid> worldGrids(@Nullable ConfigurationSection worlds,
+                                                             @NotNull Consumer<String> warnings) {
+        if (worlds == null) {
+            return Map.of();
+        }
+        var grids = new HashMap<String, PlotGrid>();
+        for (var name : worlds.getKeys(false)) {
+            var grid = new PlotGrid(worlds.getInt(name + ".plot-size"), worlds.getInt(name + ".road-width"));
+            if (grid.plotSize() < 1 || grid.roadWidth() < 1) {
+                warnings.accept("plot-world.worlds." + name + " needs plot-size and road-width, both at least 1");
+            } else {
+                grids.put(name, grid);
+            }
+        }
+        return Map.copyOf(grids);
+    }
+
+    /** The materials the surface of a road can have. */
+    public @NotNull Set<Material> roadSurfaces() {
+        return Set.of(roadMaterial);
     }
 
     private static Material parseMaterial(String raw, Material fallback) {

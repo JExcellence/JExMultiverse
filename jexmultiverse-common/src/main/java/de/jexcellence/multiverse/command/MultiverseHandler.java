@@ -260,11 +260,11 @@ public final class MultiverseHandler {
                 if (opt.isPresent()) {
                     r18n().msg("multiverse.create_success").prefix()
                             .with(KEY_WORLD_NAME, name)
-                            .with(KEY_ENVIRONMENT, environment.name())
-                            .with("type", worldType.name())
+                            .with(KEY_ENVIRONMENT, opt.get().getEnvironment().name())
+                            .with("type", opt.get().getType().name())
                             .send(sender);
                 } else {
-                    r18n().msg("multiverse.create_failed").prefix()
+                    r18n().msg(failureKey(name, "multiverse.create_failed")).prefix()
                             .with(KEY_WORLD_NAME, name)
                             .send(sender);
                 }
@@ -296,8 +296,7 @@ public final class MultiverseHandler {
             r18n().msg("multiverse.import_already_managed").prefix().with(KEY_WORLD_NAME, name).send(sender);
             return;
         }
-        var folder = new java.io.File(Bukkit.getWorldContainer(), name);
-        if (Bukkit.getWorld(name) == null && !new java.io.File(folder, "level.dat").isFile()) {
+        if (Bukkit.getWorld(name) == null && !worldFactory.isOnDisk(name)) {
             r18n().msg("multiverse.import_folder_not_found").prefix().with(KEY_WORLD_NAME, name).send(sender);
             return;
         }
@@ -309,11 +308,11 @@ public final class MultiverseHandler {
                     if (opt.isPresent()) {
                         r18n().msg("multiverse.import_success").prefix()
                                 .with(KEY_WORLD_NAME, name)
-                                .with(KEY_ENVIRONMENT, environment.name())
-                                .with("type", worldType.name())
+                                .with(KEY_ENVIRONMENT, opt.get().environment())
+                                .with("type", opt.get().type().name())
                                 .send(sender);
                     } else {
-                        r18n().msg("multiverse.import_failed").prefix().with(KEY_WORLD_NAME, name).send(sender);
+                        r18n().msg(failureKey(name, "multiverse.import_failed")).prefix().with(KEY_WORLD_NAME, name).send(sender);
                     }
                 })).exceptionally(ex -> {
                     PlatformScheduler.of(plugin).runSync(() ->
@@ -357,6 +356,10 @@ public final class MultiverseHandler {
             r18n().msg("multiverse.reset.confirm_required").prefix()
                     .with(KEY_WORLD_NAME, identifier)
                     .send(sender);
+            return;
+        }
+
+        if (refusedWhileClosed(sender, identifier)) {
             return;
         }
 
@@ -442,6 +445,23 @@ public final class MultiverseHandler {
         });
     }
 
+    /** The text that says what to do when a managed world did not open because its folder is gone. */
+    private @NotNull String failureKey(@NotNull String identifier, @NotNull String otherwise) {
+        return worldFactory.getKnownWorld(identifier).isPresent() && worldFactory.isFolderMissing(identifier)
+                ? "multiverse.world_folder_missing" : otherwise;
+    }
+
+    /** Tells the sender that a world has to be loaded before it can be changed. */
+    private boolean refusedWhileClosed(@NotNull CommandSender sender, @NotNull String identifier) {
+        if (worldFactory.isWorldLoaded(identifier)) {
+            return false;
+        }
+        r18n().msg("multiverse.world_not_loaded").prefix()
+                .with(KEY_WORLD_NAME, identifier)
+                .send(sender);
+        return true;
+    }
+
     private void onEdit(@NotNull CommandContext ctx) {
         var player = ctx.asPlayer().orElse(null);
         if (player == null) {
@@ -449,6 +469,9 @@ public final class MultiverseHandler {
         }
 
         var world = ctx.require(KEY_WORLD, MVWorld.class);
+        if (refusedWhileClosed(player, world.getIdentifier())) {
+            return;
+        }
 
         viewFrame.open(MultiverseEditorView.class, player, Map.of(
                 "plugin", plugin,
@@ -523,14 +546,17 @@ public final class MultiverseHandler {
                 .with(KEY_WORLD_NAME, world.getIdentifier())
                 .send(sender);
 
-        PlatformScheduler.of(plugin).runSync(() -> {
-            var loaded = worldFactory.loadWorld(world);
-            if (loaded != null) {
+        service.openStoredWorld(world.getIdentifier()).whenComplete((loaded, failure) -> {
+            if (failure != null) {
+                plugin.getLogger().log(Level.SEVERE, failure,
+                        () -> "Failed to load world '" + world.getIdentifier() + "'");
+            }
+            if (failure == null && loaded.isPresent()) {
                 r18n().msg("multiverse.load_success").prefix()
                         .with(KEY_WORLD_NAME, world.getIdentifier())
                         .send(sender);
             } else {
-                r18n().msg("multiverse.load_failed").prefix()
+                r18n().msg(failureKey(world.getIdentifier(), "multiverse.load_failed")).prefix()
                         .with(KEY_WORLD_NAME, world.getIdentifier())
                         .send(sender);
             }
@@ -560,7 +586,7 @@ public final class MultiverseHandler {
     }
 
     private void sendWorldList(@NotNull CommandSender sender) {
-        var worlds = worldFactory.getAllCachedWorlds();
+        var worlds = worldFactory.getKnownWorlds();
         if (worlds.isEmpty()) {
             r18n().msg("multiverse.list_empty").prefix().send(sender);
             return;

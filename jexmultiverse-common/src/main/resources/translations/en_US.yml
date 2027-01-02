@@ -46,6 +46,7 @@ multiverse:
   loading_world: "<gradient:#ffa500:#ff8c00>Loading:</gradient> <white>Loading world <gradient:#ff7f50:#ff4500>{world_name}</gradient>...</white>"
   load_success: "<gradient:#32cd32:#228b22>Loaded:</gradient> <white>World <gradient:#ff7f50:#ff4500>{world_name}</gradient> loaded.</white>"
   load_failed: "<gradient:#dc143c:#b22222>Error:</gradient> <white>Failed to load world <gradient:#ff7f50:#ff4500>{world_name}</gradient>.</white>"
+  world_folder_missing: "<gradient:#dc143c:#b22222>Error:</gradient> <white>The folder of <gradient:#ff7f50:#ff4500>{world_name}</gradient> is missing. Nothing was created, settings and plots are kept. Put the folder back and use /mv load {world_name}, or give the world up with /mv delete {world_name}.</white>"
   unload:
     not_loaded: "<gradient:#ffa500:#ff8c00>Info:</gradient> <white>World <gradient:#ff7f50:#ff4500>{world_name}</gradient> is not loaded.</white>"
     success: "<gradient:#32cd32:#228b22>Unloaded:</gradient> <white>World <gradient:#ff7f50:#ff4500>{world_name}</gradient> unloaded. Its files and settings are untouched.</white>"

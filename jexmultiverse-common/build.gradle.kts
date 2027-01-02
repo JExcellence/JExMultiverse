@@ -71,6 +71,11 @@ dependencies {
     testImplementation(libs.caffeine)
     testImplementation(platform(libs.hibernate.platform))
     testImplementation(libs.bundles.hibernate)
+    testImplementation(libs.jehibernate)
+    testImplementation(libs.bundles.jexcellence) {
+        exclude(group = "de.jexcellence.hibernate")
+        isTransitive = false
+    }
     testRuntimeOnly(libs.junit.jupiter.engine)
     testRuntimeOnly(libs.junit.platform.launcher)
 }

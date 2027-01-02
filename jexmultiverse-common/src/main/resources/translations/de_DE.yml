@@ -46,6 +46,7 @@ multiverse:
   loading_world: "<gradient:#ffa500:#ff8c00>Lade:</gradient> <white>Lade Welt <gradient:#ff7f50:#ff4500>{world_name}</gradient>...</white>"
   load_success: "<gradient:#32cd32:#228b22>Geladen:</gradient> <white>Welt <gradient:#ff7f50:#ff4500>{world_name}</gradient> geladen.</white>"
   load_failed: "<gradient:#dc143c:#b22222>Fehler:</gradient> <white>Welt <gradient:#ff7f50:#ff4500>{world_name}</gradient> konnte nicht geladen werden.</white>"
+  world_folder_missing: "<gradient:#dc143c:#b22222>Fehler:</gradient> <white>Der Ordner von <gradient:#ff7f50:#ff4500>{world_name}</gradient> fehlt. Nichts wurde erstellt, Einstellungen und Plots bleiben. Lege den Ordner zurück und nutze /mv load {world_name}, oder gib die Welt mit /mv delete {world_name} auf.</white>"
   unload:
     not_loaded: "<gradient:#ffa500:#ff8c00>Info:</gradient> <white>Welt <gradient:#ff7f50:#ff4500>{world_name}</gradient> ist nicht geladen.</white>"
     success: "<gradient:#32cd32:#228b22>Entladen:</gradient> <white>Welt <gradient:#ff7f50:#ff4500>{world_name}</gradient> wurde entladen. Dateien und Einstellungen bleiben erhalten.</white>"

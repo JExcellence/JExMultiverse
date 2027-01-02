@@ -2,6 +2,7 @@ package de.jexcellence.multiverse.database.repository;
 
 import de.jexcellence.jehibernate.repository.base.AbstractCrudRepository;
 import de.jexcellence.multiverse.database.entity.Plot;
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import org.jetbrains.annotations.NotNull;
 
@@ -77,5 +78,32 @@ public class PlotRepository extends AbstractCrudRepository<Plot, Long> {
      */
     public @NotNull CompletableFuture<List<Plot>> findAllAsync() {
         return query().listAsync();
+    }
+
+    /**
+     * Deletes all plots of a world with their members and flags, in one transaction: all of them or none.
+     *
+     * @param world the world name
+     * @return a future with the number of deleted plots, once that is on the disk
+     */
+    public @NotNull CompletableFuture<Integer> deleteInWorld(@NotNull String world) {
+        return CompletableFuture.supplyAsync(() -> {
+            int deleted = executeInTransaction(em -> deletePlots(em, world));
+            DiskFlush.afterCommit(work -> executeInTransaction(em -> {
+                work.accept(em);
+                return null;
+            }));
+            return deleted;
+        }, getExecutorService());
+    }
+
+    static int deletePlots(@NotNull EntityManager em, @NotNull String world) {
+        for (var part : List.of("PlotMember", "StoredPlotFlag")) {
+            em.createQuery("delete from " + part
+                            + " x where x.plotId in (select p.id from Plot p where p.worldName = :world)")
+                    .setParameter("world", world).executeUpdate();
+        }
+        return em.createQuery("delete from Plot p where p.worldName = :world")
+                .setParameter("world", world).executeUpdate();
     }
 }

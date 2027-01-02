@@ -4,8 +4,10 @@ import de.jexcellence.multiverse.service.PlotFlag;
 import de.jexcellence.multiverse.service.PlotService;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
+import org.bukkit.damage.DamageSource;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Mob;
+import org.bukkit.entity.Vehicle;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -16,9 +18,14 @@ import org.bukkit.event.block.BlockFadeEvent;
 import org.bukkit.event.block.BlockFormEvent;
 import org.bukkit.event.block.BlockFromToEvent;
 import org.bukkit.event.entity.CreatureSpawnEvent;
+import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.hanging.HangingBreakEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
+import org.bukkit.event.vehicle.VehicleDamageEvent;
+import org.bukkit.event.vehicle.VehicleDestroyEvent;
+import org.bukkit.tag.DamageTypeTags;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -30,9 +37,9 @@ import org.jetbrains.annotations.NotNull;
  *       hostile mobs (creatures inheriting {@link org.bukkit.entity.Monster})
  *       inside plots that disabled the flag. Players, ambient, and animals
  *       are unaffected.</li>
- *   <li>{@link PlotFlag#EXPLOSION} → strips blocks inside no-explosion plots
+ *   <li>{@link PlotFlag#EXPLOSION} → strips roads, borders and blocks inside no-explosion plots
  *       from the affected lists of {@link EntityExplodeEvent} and
- *       {@link BlockExplodeEvent}. Other plots / non-plot terrain in the
+ *       {@link BlockExplodeEvent}. Other plots / unclaimed plots in the
  *       same explosion still take damage.</li>
  *   <li>{@link PlotFlag#FIRE_SPREAD} → cancels {@link BlockSpreadEvent} when
  *       the source is fire and the target is in a no-fire plot. Also blocks
@@ -83,26 +90,57 @@ public class PlotFlagListener implements Listener {
 
     // ── Explosions ──────────────────────────────────────────────────────────────
 
-    /** Strips blocks inside no-explosion plots from entity explosion block lists. */
+    /** Strips roads, borders and blocks inside no-explosion plots from entity explosion block lists. */
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onEntityExplode(@NotNull EntityExplodeEvent event) {
         // One world check for the whole blast instead of one per block: a large
         // chain explosion can carry thousands of blocks.
         if (!plots.isPlotWorld(event.getLocation())) return;
-        event.blockList().removeIf(block -> {
-            var plot = plots.getPlotAt(block.getLocation()).orElse(null);
-            return plot != null && !plots.getFlag(plot, PlotFlag.EXPLOSION);
-        });
+        event.blockList().removeIf(block -> plots.isSafeFromExplosions(block.getLocation()));
     }
 
-    /** Strips blocks inside no-explosion plots from block explosion block lists. */
+    /** Strips roads, borders and blocks inside no-explosion plots from block explosion block lists. */
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onBlockExplode(@NotNull BlockExplodeEvent event) {
         if (!plots.isPlotWorld(event.getBlock().getLocation())) return;
-        event.blockList().removeIf(block -> {
-            var plot = plots.getPlotAt(block.getLocation()).orElse(null);
-            return plot != null && !plots.getFlag(plot, PlotFlag.EXPLOSION);
-        });
+        event.blockList().removeIf(block -> plots.isSafeFromExplosions(block.getLocation()));
+    }
+
+    /** Keeps explosions from breaking item frames and paintings where they must leave blocks alone. */
+    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
+    public void onHangingExplode(@NotNull HangingBreakEvent event) {
+        if (event.getCause() == HangingBreakEvent.RemoveCause.EXPLOSION
+                && plots.isSafeFromExplosions(event.getEntity().getLocation())) {
+            event.setCancelled(true);
+        }
+    }
+
+    /** Keeps explosions from hurting frames, armour stands and peaceful mobs where they must leave blocks alone. */
+    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
+    public void onExplosionDamage(@NotNull EntityDamageEvent event) {
+        var explosion = event.getCause() == EntityDamageEvent.DamageCause.ENTITY_EXPLOSION
+                || event.getCause() == EntityDamageEvent.DamageCause.BLOCK_EXPLOSION;
+        if (explosion && PlotProtectionListener.isProperty(event.getEntity())
+                && plots.isSafeFromExplosions(event.getEntity().getLocation())) {
+            event.setCancelled(true);
+        }
+    }
+
+    /** Keeps explosions from hurting vehicles where they must leave blocks alone, whoever or whatever lit them. */
+    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
+    public void onVehicleExplosionDamage(@NotNull VehicleDamageEvent event) {
+        event.setCancelled(isForbiddenExplosion(event.getDamageSource(), event.getVehicle()));
+    }
+
+    /** Like {@link #onVehicleExplosionDamage}, for vehicles that an explosion destroys at once. */
+    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
+    public void onVehicleExplode(@NotNull VehicleDestroyEvent event) {
+        event.setCancelled(isForbiddenExplosion(event.getDamageSource(), event.getVehicle()));
+    }
+
+    private boolean isForbiddenExplosion(@NotNull DamageSource source, @NotNull Vehicle vehicle) {
+        return DamageTypeTags.IS_EXPLOSION.isTagged(source.getDamageType())
+                && plots.isSafeFromExplosions(vehicle.getLocation());
     }
 
     // ── Fire spread / burn ──────────────────────────────────────────────────────
