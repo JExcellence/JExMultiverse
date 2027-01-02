@@ -840,31 +840,46 @@ public class MultiverseService implements MultiverseProvider {
                                                            int plotsPurged) {
         var done = new CompletableFuture<Boolean>();
         scheduler.runSync(() -> {
-            var world = worldFactory.createBukkitWorld(
-                    mvWorld.getIdentifier(), mvWorld.getEnvironment(), mvWorld.getType(),
-                    mvWorld.getPlotSizeOverride(), mvWorld.getRoadWidthOverride(),
-                    mvWorld.getSchematicName());
-            if (world == null) {
-                logger.error("Reset of '{}' wiped the world but failed to recreate it",
-                        mvWorld.getIdentifier());
-                done.complete(false);
-                return;
+            try {
+                regenerateNow(mvWorld, newSeed, plotsPurged).whenComplete((back, failure) -> {
+                    if (failure != null) {
+                        done.completeExceptionally(failure);
+                    } else {
+                        done.complete(back);
+                    }
+                });
+            } catch (RuntimeException e) {
+                done.completeExceptionally(e);
             }
-            worldFactory.cacheWorld(mvWorld);
-            storeGridInUse(mvWorld);
-            // The row survived the reset, so its gamerules, time, weather and
-            // difficulty have to be reapplied to the freshly generated world.
-            worldFactory.applyWorldSettings(world, mvWorld);
-            var spawn = mvWorld.getSpawnLocation();
-            if (spawn != null) {
-                world.setSpawnLocation(spawn.getBlockX(), spawn.getBlockY(), spawn.getBlockZ());
-            }
-            logger.info("Reset world '{}' ({} plot(s) purged)", mvWorld.getIdentifier(), plotsPurged);
-            Bukkit.getPluginManager().callEvent(
-                    new MVWorldResetCompletedEvent(mvWorld.toSnapshot(), newSeed, plotsPurged));
-            worldFactory.deleteAside(mvWorld.getIdentifier()).whenComplete((v, failure) -> done.complete(true));
         });
         return done;
+    }
+
+    /** Call on the main / global region thread. */
+    private @NotNull CompletableFuture<Boolean> regenerateNow(@NotNull MVWorld mvWorld, boolean newSeed,
+                                                              int plotsPurged) {
+        var world = worldFactory.createBukkitWorld(
+                mvWorld.getIdentifier(), mvWorld.getEnvironment(), mvWorld.getType(),
+                mvWorld.getPlotSizeOverride(), mvWorld.getRoadWidthOverride(),
+                mvWorld.getSchematicName());
+        if (world == null) {
+            logger.error("Reset of '{}' wiped the world but failed to recreate it",
+                    mvWorld.getIdentifier());
+            return CompletableFuture.completedFuture(false);
+        }
+        worldFactory.cacheWorld(mvWorld);
+        storeGridInUse(mvWorld);
+        // The row survived the reset, so its gamerules, time, weather and
+        // difficulty have to be reapplied to the freshly generated world.
+        worldFactory.applyWorldSettings(world, mvWorld);
+        var spawn = mvWorld.getSpawnLocation();
+        if (spawn != null) {
+            world.setSpawnLocation(spawn.getBlockX(), spawn.getBlockY(), spawn.getBlockZ());
+        }
+        logger.info("Reset world '{}' ({} plot(s) purged)", mvWorld.getIdentifier(), plotsPurged);
+        Bukkit.getPluginManager().callEvent(
+                new MVWorldResetCompletedEvent(mvWorld.toSnapshot(), newSeed, plotsPurged));
+        return worldFactory.deleteAside(mvWorld.getIdentifier()).handle((v, failure) -> true);
     }
 
     /** A plot world without its own grid was just made with the one of config.yml, so that is its own now. */

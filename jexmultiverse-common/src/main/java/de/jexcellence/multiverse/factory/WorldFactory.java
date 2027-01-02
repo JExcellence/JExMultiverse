@@ -442,12 +442,21 @@ public class WorldFactory {
 
     /**
      * Loads a single MVWorld into Bukkit. A world without its folder is not created again. Call on the
-     * main / global region thread; the future is complete when this returns.
+     * main / global region thread; the future is complete when this returns and never fails.
      *
      * @param mvWorld the world entity to load
      * @return a future with the loaded Bukkit world, or empty on failure
      */
     public @NotNull CompletableFuture<Optional<World>> loadWorld(@NotNull MVWorld mvWorld) {
+        try {
+            return openManaged(mvWorld);
+        } catch (RuntimeException e) {
+            logger.error("Failed to load world '{}'", mvWorld.getIdentifier(), e);
+            return CompletableFuture.completedFuture(Optional.empty());
+        }
+    }
+
+    private @NotNull CompletableFuture<Optional<World>> openManaged(@NotNull MVWorld mvWorld) {
         var existing = Bukkit.getWorld(mvWorld.getIdentifier());
         if (existing != null) {
             cacheWorld(mvWorld);
