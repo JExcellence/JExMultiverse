@@ -26,6 +26,7 @@ import de.jexcellence.multiverse.database.entity.MVWorld;
 import de.jexcellence.multiverse.database.repository.MVWorldRepository;
 import de.jexcellence.multiverse.event.EventDispatch;
 import de.jexcellence.multiverse.factory.WorldFactory;
+import de.jexcellence.multiverse.generator.plot.PlotGrid;
 import de.jexcellence.multiverse.util.RegionWork;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -42,6 +43,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -73,6 +75,9 @@ public class MultiverseService implements MultiverseProvider {
 
     /** Late-bound: PlotService is wired after both services are constructed. */
     private @Nullable PlotService plotService;
+
+    /** Late-bound like the plot service, which it needs. */
+    private @Nullable PlotGridSurvey gridSurvey;
 
     /**
      * Completes once the persisted worlds have been loaded at boot. The provider is
@@ -195,16 +200,20 @@ public class MultiverseService implements MultiverseProvider {
         if (worldFactory.opensInBackground() && worldFactory.isFolderTaken(name)) {
             return CompletableFuture.completedFuture(Optional.empty());
         }
-        return createOrOpenWorld(name, environment, type, plotSizeOverride, roadWidthOverride, schematicName);
+        return createOrOpenWorld(name, environment, type, plotSizeOverride, roadWidthOverride, schematicName, false);
     }
 
-    /** Like {@link #createWorld}, but on Folia it opens an unmanaged world folder of that name. */
+    /**
+     * Like {@link #createWorld}, but with {@code takeOver} it opens an unmanaged world folder of that name instead of
+     * refusing it.
+     */
     private @NotNull CompletableFuture<Optional<MVWorld>> createOrOpenWorld(@NotNull String name,
                                                                             World.@NotNull Environment environment,
                                                                             @NotNull MVWorldType type,
                                                                             @Nullable Integer plotSizeOverride,
                                                                             @Nullable Integer roadWidthOverride,
-                                                                            @Nullable String schematicName) {
+                                                                            @Nullable String schematicName,
+                                                                            boolean takeOver) {
         if (isAtWorldLimit()) {
             logger.warn("World limit reached ({}/{}), cannot create '{}'",
                     getWorldCount(), getMaxWorlds(), name);
@@ -221,14 +230,36 @@ public class MultiverseService implements MultiverseProvider {
             return CompletableFuture.completedFuture(Optional.empty());
         }
 
+        if (worldFactory.getKnownWorld(name).isEmpty() && !worldFactory.isNameAllowed(name)) {
+            return CompletableFuture.completedFuture(Optional.empty());
+        }
+
         // Overrides only apply to PLOT worlds; clear them otherwise so the
         // entity faithfully represents how the world was generated. Non-PLOT
         // worlds (hub/spawn builds) paste the schematic once at spawn after
-        // creation, instead of per-plot via the generator.
+        // creation, instead of per-plot via the generator. A PLOT world always
+        // stores its grid, so a later change of config.yml cannot move its plots. Numbers
+        // that config.yml holds for this very world win, as they do at every start.
         final boolean isPlot = type == MVWorldType.PLOT;
+        final var defaults = worldFactory.plotConfig();
+        final var own = defaults.worldGrids().get(name);
+        final var grid = own != null ? own : new PlotGrid(
+                Objects.requireNonNullElse(plotSizeOverride, defaults.plotSize()),
+                Objects.requireNonNullElse(roadWidthOverride, defaults.roadWidth()));
+        if (isPlot && own != null && worldFactory.getKnownWorld(name).isEmpty()
+                && ((plotSizeOverride != null && plotSizeOverride != own.plotSize())
+                || (roadWidthOverride != null && roadWidthOverride != own.roadWidth()))) {
+            logger.warn("World '{}' is not created with plot size {} and road width {}: plot-world.worlds in config.yml "
+                            + "holds {} and {} for it", name, plotSizeOverride, roadWidthOverride, own.plotSize(), own.roadWidth());
+            return CompletableFuture.completedFuture(Optional.empty());
+        }
+        if (isPlot && own != null) {
+            logger.info("World '{}' uses plot size {} and road width {} from plot-world.worlds in config.yml",
+                    name, own.plotSize(), own.roadWidth());
+        }
         final CreationSpec spec = new CreationSpec(name, environment, type,
-                isPlot ? plotSizeOverride : null,
-                isPlot ? roadWidthOverride : null,
+                isPlot ? grid.plotSize() : null,
+                isPlot ? grid.roadWidth() : null,
                 isPlot ? schematicName : null,
                 isPlot ? null : schematicName);
 
@@ -243,7 +274,7 @@ public class MultiverseService implements MultiverseProvider {
                         logger.debug("Creation of world '{}' cancelled by a listener", name);
                         return CompletableFuture.completedFuture(Optional.<MVWorld>empty());
                     }
-                    return startCreation(spec);
+                    return startCreation(spec, takeOver);
                 });
     }
 
@@ -257,7 +288,12 @@ public class MultiverseService implements MultiverseProvider {
                                 @Nullable Integer effectivePlotSize,
                                 @Nullable Integer effectiveRoadWidth,
                                 @Nullable String effectiveSchematic,
-                                @Nullable String pasteSchematic) {}
+                                @Nullable String pasteSchematic) {
+
+        private @NotNull CreationSpec withoutGrid() {
+            return new CreationSpec(name, environment, type, null, null, effectiveSchematic, pasteSchematic);
+        }
+    }
 
     /** A running creation and its result. */
     private record Creation(@NotNull CreationSpec spec, @NotNull CompletableFuture<Optional<MVWorld>> result) {}
@@ -266,11 +302,12 @@ public class MultiverseService implements MultiverseProvider {
      * Begins the actual creation, once no listener has objected. A second request for the same world
      * shares the running one; a different request for its name is turned down.
      *
-     * @param spec what to build
+     * @param spec     what to build
+     * @param takeOver whether a world folder without a row may be opened
      * @return a future completing with the created world
      */
     private @NotNull CompletableFuture<Optional<MVWorld>> startCreation(
-            @NotNull final CreationSpec spec) {
+            @NotNull final CreationSpec spec, final boolean takeOver) {
         var future = new CompletableFuture<Optional<MVWorld>>();
         if (worldFactory.opensInBackground()) {
             var running = creating.putIfAbsent(spec.name(), new Creation(spec, future));
@@ -282,13 +319,9 @@ public class MultiverseService implements MultiverseProvider {
                 return CompletableFuture.completedFuture(Optional.empty());
             }
             future.whenComplete((world, failure) -> creating.remove(spec.name()));
-            openStoredOrCreate(spec, future);
+            openStoredOrCreate(spec, takeOver, future);
         } else {
-            // PlatformScheduler.runSync hits GlobalRegionScheduler on Folia
-            // (where Bukkit.createWorld requires the global region) and the
-            // main thread on Paper. Bukkit.getScheduler() throws UOE on
-            // Folia outright.
-            scheduler.runSync(() -> openAndPersist(spec, future));
+            openStoredOrCreate(spec, takeOver, future);
         }
         return future.exceptionally(ex -> {
             logger.error("Failed to create world '{}'", spec.name(), ex);
@@ -297,17 +330,17 @@ public class MultiverseService implements MultiverseProvider {
     }
 
     /**
-     * Opens the world as its row describes it when there is one, for example because it did not load
-     * at startup. Only a world without a row is new.
+     * Opens the world as its row describes it when there is one, for example because it was unloaded or did not
+     * load at startup. Only a world without a row is new.
      */
-    private void openStoredOrCreate(@NotNull CreationSpec spec,
+    private void openStoredOrCreate(@NotNull CreationSpec spec, boolean takeOver,
                                     @NotNull CompletableFuture<Optional<MVWorld>> future) {
         repository.findByIdentifierAsync(spec.name()).thenAccept(row -> scheduler.runSync(() -> {
             if (row.isEmpty()) {
-                openAndPersist(spec, future);
+                openNew(spec, takeOver, future);
                 return;
             }
-            worldFactory.loadWorld(row.get()).whenComplete((opened, failure) -> {
+            openRow(row.get()).whenComplete((opened, failure) -> {
                 if (failure != null) {
                     future.completeExceptionally(failure);
                 } else {
@@ -318,6 +351,67 @@ public class MultiverseService implements MultiverseProvider {
             future.completeExceptionally(ex);
             return null;
         });
+    }
+
+    /**
+     * Opens a managed world that is not loaded, as its row describes it.
+     *
+     * @param identifier the world name
+     * @return a future completing on the main / global region thread with the world, or empty when it did not open
+     */
+    public @NotNull CompletableFuture<Optional<World>> openStoredWorld(@NotNull String identifier) {
+        var result = new CompletableFuture<Optional<World>>();
+        repository.findByIdentifierAsync(identifier).thenAccept(row -> scheduler.runSync(() -> row
+                .map(this::openRow)
+                .orElseGet(() -> CompletableFuture.completedFuture(Optional.empty()))
+                .whenComplete((opened, failure) -> {
+                    if (failure != null) {
+                        result.completeExceptionally(failure);
+                    } else {
+                        result.complete(opened);
+                    }
+                }))).exceptionally(ex -> {
+                    result.completeExceptionally(ex);
+                    return null;
+                });
+        return result;
+    }
+
+    /**
+     * Opens a world without a row. A folder that is already there holds another world's land: it is refused, or taken
+     * over with the grid its own chunks show. Call on the main / global region thread.
+     */
+    private void openNew(@NotNull CreationSpec spec, boolean takeOver,
+                         @NotNull CompletableFuture<Optional<MVWorld>> future) {
+        try {
+            if (!worldFactory.isOnDisk(spec.name())) {
+                worldFactory.retireLeftovers(spec.name());
+                openAndPersist(spec, future);
+                return;
+            }
+            if (!takeOver) {
+                logger.warn("World '{}' is not created because {} already holds a world. Use '/mv import {}' to open it, "
+                        + "or move the folder away", spec.name(), worldFactory.resolveWorldFolder(spec.name()), spec.name());
+                future.complete(Optional.empty());
+                return;
+            }
+            worldFactory.retireLeftovers(spec.name());
+            openAndPersist(hasOwnGrid(spec.name()) ? spec : spec.withoutGrid(), future);
+        } catch (RuntimeException e) {
+            future.completeExceptionally(e);
+        }
+    }
+
+    /** Whether config.yml holds the grid of this very world. */
+    private boolean hasOwnGrid(@NotNull String name) {
+        return worldFactory.plotConfig().worldGrids().containsKey(name);
+    }
+
+    /** Reads the grid of a plot world that was taken over from its chunks. Other worlds are left alone. */
+    private @NotNull CompletableFuture<Void> surveyGrid(@NotNull MVWorld world) {
+        boolean known = world.getPlotSizeOverride() != null && world.getRoadWidthOverride() != null;
+        return gridSurvey == null || world.getType() != MVWorldType.PLOT || known
+                ? CompletableFuture.completedFuture(null) : gridSurvey.storeMissingGrid(world);
     }
 
     /**
@@ -383,11 +477,13 @@ public class MultiverseService implements MultiverseProvider {
                 .roadWidthOverride(spec.effectiveRoadWidth())
                 .schematicName(spec.type() == MVWorldType.PLOT ? spec.effectiveSchematic() : spec.pasteSchematic())
                 .build();
-        repository.saveWorld(mvWorld).thenAccept(saved -> {
+        repository.saveWorld(mvWorld).thenCompose(saved -> {
             worldFactory.cacheWorld(saved);
-            logger.info("Created and persisted world '{}'", spec.name());
-            EventDispatch.fire(new MVWorldCreatedEvent(saved.toSnapshot()), scheduler);
-            future.complete(Optional.of(saved));
+            return surveyGrid(saved).thenRun(() -> {
+                logger.info("Created and persisted world '{}'", spec.name());
+                EventDispatch.fire(new MVWorldCreatedEvent(saved.toSnapshot()), scheduler);
+                future.complete(Optional.of(saved));
+            });
         }).exceptionally(ex -> {
             logger.error("Failed to persist world '{}'", spec.name(), ex);
             future.complete(Optional.empty());
@@ -437,7 +533,7 @@ public class MultiverseService implements MultiverseProvider {
 
     /**
      * Deletes a managed world: unloads from Bukkit, removes from database, and
-     * deletes files from disk.
+     * deletes files from disk. A world the server does not unload keeps everything.
      *
      * @param identifier the world name
      * @return a future containing {@code true} if deletion succeeded
@@ -451,20 +547,17 @@ public class MultiverseService implements MultiverseProvider {
         if (worldFactory.refusesUnload(identifier)) {
             return CompletableFuture.completedFuture(false);
         }
-        // ORDER MATTERS: DB row is removed BEFORE the Bukkit world is unloaded.
-        //   1. Cascade-delete the plot rows in this world (otherwise they're
-        //      orphaned + the protection listener gets confused on restart).
-        //   2. Delete the MVWorld DB row WHILE the Bukkit world is still
-        //      loaded - the LocationConverter on spawn_location can resolve
-        //      the world UUID, so Hibernate doesn't surface
-        //      "LogicalConnectionManagedImpl is closed" trying to materialise
-        //      a Location with a null World.
-        //   3. THEN unload the Bukkit world on the main thread.
-        //   4. THEN walk the world folder and delete the files.
+        // ORDER MATTERS: nothing is removed before the server has unloaded the world, because
+        // it can refuse: always for the main world, and when players or a plugin hold it.
+        //   1. Unload the Bukkit world on the main thread and rename its folder. A server
+        //      that stops here finds the row at the next start and names the folder back.
+        //   2. Delete the plot rows and the MVWorld row in one transaction. When that
+        //      fails, the world is opened again as it was.
+        //   3. THEN walk the renamed folder and delete the files.
         // Snapshot up front: by the time the post-event fires the row is gone, and a
         // listener still wants to know what was deleted. Also the last point at which
         // a listener can veto, before plots cascade.
-        final var snapshot = worldFactory.getCachedWorld(identifier).map(MVWorld::toSnapshot).orElse(null);
+        final var snapshot = worldFactory.getKnownWorld(identifier).map(MVWorld::toSnapshot).orElse(null);
         if (snapshot == null) {
             return startDeletion(identifier, null);
         }
@@ -489,14 +582,32 @@ public class MultiverseService implements MultiverseProvider {
     private @NotNull CompletableFuture<Boolean> startDeletion(
             @NotNull final String identifier,
             @Nullable final MVWorldSnapshot snapshot) {
-        return cascadeDeletePlots(identifier)
-                .thenCompose(v -> repository.deleteByIdentifier(identifier))
-                .thenCompose(dbDeleted -> unloadForDeletion(identifier, Boolean.TRUE.equals(dbDeleted)))
+        final boolean wasOpen = worldFactory.isWorldLoaded(identifier);
+        return unloadForRemoval(identifier)
                 .thenCompose(folder -> folder.isEmpty()
                         ? CompletableFuture.completedFuture(false)
-                        : worldFactory.deleteWorldFiles(identifier, folder.get()))
-                .thenApply(filesDeleted -> {
+                        : deleteUnloaded(identifier, snapshot, folder.get()))
+                .exceptionallyCompose(ex -> {
+                    logger.error("Failed to delete world '{}': {}", identifier, rootMessage(ex));
+                    return wasOpen ? reopen(identifier) : CompletableFuture.completedFuture(false);
+                });
+    }
+
+    private @NotNull CompletableFuture<Boolean> deleteUnloaded(@NotNull String identifier,
+                                                               @Nullable MVWorldSnapshot snapshot,
+                                                               @NotNull Path folder) {
+        return worldFactory.moveAsideForDeletion(folder)
+                .thenCompose(v -> repository.deleteWithPlots(identifier))
+                .exceptionallyCompose(ex -> worldFactory.putBackDeleted(folder)
+                        .thenCompose(v -> CompletableFuture.failedFuture(ex)))
+                .thenCompose(plots -> {
+                    if (plotService != null) {
+                        plotService.forgetPlotsInWorld(identifier);
+                    }
                     worldFactory.invalidateCache(identifier);
+                    return worldFactory.deleteWorldFiles(identifier, folder);
+                })
+                .thenApply(filesDeleted -> {
                     if (Boolean.TRUE.equals(filesDeleted)) {
                         logger.info("Deleted world '{}' (db + bukkit + files)", identifier);
                         if (snapshot != null) {
@@ -504,46 +615,58 @@ public class MultiverseService implements MultiverseProvider {
                         }
                     }
                     return Boolean.TRUE.equals(filesDeleted);
-                })
-                .exceptionally(ex -> {
-                    logger.error("Failed to delete world '{}': {}", identifier, rootMessage(ex));
-                    return false;
                 });
     }
 
     /**
-     * Resolves the world's folder and unloads it without saving, on the main / global
+     * Resolves and checks the world's folder and unloads the world, on the main / global
      * region thread. The folder is resolved before the unload, while the loaded world can
-     * still report exactly where it lives.
+     * still report exactly where it lives. Saves, because a failed deletion opens the world again.
      *
-     * <p>Unload events are not fired: the row is already gone at this point, so a
-     * cancelled unload would leave the world half-deleted.
+     * <p>Unload events are not fired: deleting and resetting are announced, and can be
+     * vetoed, through their own events.
      *
      * @param identifier the world identifier
-     * @param hadRow     whether a database row was deleted, for the log line
-     * @return a future with the folder to delete, or empty when the world would not unload
+     * @return a future with the folder to delete, or empty when the folder is not the world's or the
+     *         world would not unload
      */
-    private @NotNull CompletableFuture<Optional<Path>> unloadForDeletion(@NotNull String identifier,
-                                                                         boolean hadRow) {
+    private @NotNull CompletableFuture<Optional<Path>> unloadForRemoval(@NotNull String identifier) {
         var result = new CompletableFuture<Optional<Path>>();
         scheduler.runSync(() -> {
-            var folder = worldFactory.resolveWorldFolder(identifier);
-            if (!worldFactory.unloadWorld(identifier, false, false)) {
-                logger.warn("Failed to unload '{}' for deletion (db row deleted: {}). "
-                        + "Restart the server to fully release the world.", identifier, hadRow);
-                worldFactory.invalidateCache(identifier);
+            try {
+                var folder = worldFactory.resolveWorldFolder(identifier);
+                if (!worldFactory.mayDelete(identifier, folder)) {
+                    result.complete(Optional.empty());
+                    return;
+                }
+                if (worldFactory.unloadWorld(identifier, true, false)) {
+                    result.complete(Optional.of(folder));
+                    return;
+                }
+                logger.warn("The server did not unload '{}' - nothing was deleted, its plots and settings are kept",
+                        identifier);
                 result.complete(Optional.empty());
-                return;
+            } catch (RuntimeException e) {
+                result.completeExceptionally(e);
             }
-            result.complete(Optional.of(folder));
         });
         return result;
     }
 
+    /** Opens a world again that was unloaded for a removal that failed. Completes with {@code false}. */
+    private @NotNull CompletableFuture<Boolean> reopen(@NotNull String identifier) {
+        var done = new CompletableFuture<Boolean>();
+        scheduler.runSync(() -> worldFactory.getKnownWorld(identifier)
+                .map(worldFactory::loadWorld)
+                .orElseGet(() -> CompletableFuture.completedFuture(Optional.empty()))
+                .whenComplete((opened, failure) -> done.complete(false)));
+        return done;
+    }
+
     /**
-     * Hook for cascade-deleting plot rows when a world is deleted. Wired up
+     * Hook for cascade-deleting plot rows when a world is reset. Wired up
      * post-construction by {@link #attachPlotService(PlotService)}; called
-     * before the MVWorld row itself is deleted.
+     * after the world is unloaded.
      */
     private @NotNull CompletableFuture<Integer> cascadeDeletePlots(@NotNull String worldIdentifier) {
         if (plotService == null) return CompletableFuture.completedFuture(0);
@@ -603,42 +726,93 @@ public class MultiverseService implements MultiverseProvider {
                                                            @NotNull final String identifier,
                                                            final boolean newSeed) {
         logger.info("Resetting world '{}' (newSeed={})", identifier, newSeed);
-        return cascadeDeletePlots(identifier)
-                .thenCompose(plotsPurged -> unloadAndWipe(identifier)
-                        .thenCompose(wiped -> Boolean.TRUE.equals(wiped)
-                                ? regenerate(mvWorld, newSeed, plotsPurged)
-                                : CompletableFuture.completedFuture(false)))
-                .exceptionally(ex -> {
+        return unloadForRemoval(identifier)
+                .thenCompose(folder -> folder.isEmpty()
+                        ? CompletableFuture.completedFuture(false)
+                        : worldFactory.moveAside(folder.get())
+                                .thenCompose(v -> purgeOrPutBack(identifier, folder.get()))
+                                .thenCompose(plotsPurged -> regenerate(mvWorld, newSeed, plotsPurged)))
+                .exceptionallyCompose(ex -> {
                     logger.error("Failed to reset world '{}': {}", identifier, rootMessage(ex));
+                    return reopen(identifier);
+                });
+    }
+
+    /**
+     * Deletes the plots of a reset world. When that fails, its old folder comes back: now, or at the next start when
+     * it cannot be moved now.
+     */
+    private @NotNull CompletableFuture<Integer> purgeOrPutBack(@NotNull String identifier, @NotNull Path folder) {
+        return cascadeDeletePlots(identifier).exceptionallyCompose(ex -> worldFactory.markResetFailed(folder)
+                .thenCompose(v -> worldFactory.putBack(folder))
+                .thenCompose(v -> CompletableFuture.failedFuture(ex)));
+    }
+
+    /**
+     * Finishes the resets that a stopped server broke off: their worlds have no folder, but the old one still lies
+     * aside. Worlds whose deletion was broken off come back. Also removes old folders that were left over. Call once the plots are known.
+     */
+    public @NotNull CompletableFuture<Void> finishResets() {
+        var done = new CompletableFuture<Void>();
+        scheduler.runSync(() -> CompletableFuture.allOf(worldFactory.getKnownWorlds().stream()
+                .map(world -> worldFactory.isResetUnfinished(world.getIdentifier())
+                        || worldFactory.isDeletionUnfinished(world.getIdentifier())
+                        ? openRow(world)
+                        : worldFactory.deleteAside(world.getIdentifier()))
+                .toArray(CompletableFuture[]::new)).whenComplete((v, failure) -> done.complete(null)));
+        return done;
+    }
+
+    private @NotNull CompletableFuture<Optional<World>> takeBackReset(@NotNull MVWorld row) {
+        logger.warn("The reset of world '{}' had failed - its old folder comes back", row.getIdentifier());
+        return openAfter(worldFactory.putBack(worldFactory.resolveWorldFolder(row.getIdentifier())), row);
+    }
+
+    private @NotNull CompletableFuture<Optional<World>> takeBackDeletion(@NotNull MVWorld row) {
+        logger.warn("The server stopped before world '{}' was deleted - it comes back with its plots. Delete it again "
+                + "if it should go", row.getIdentifier());
+        return openAfter(worldFactory.putBackDeleted(worldFactory.resolveWorldFolder(row.getIdentifier())), row);
+    }
+
+    private @NotNull CompletableFuture<Optional<World>> openAfter(@NotNull CompletableFuture<Void> folderIsBack,
+                                                                  @NotNull MVWorld row) {
+        var opened = new CompletableFuture<Optional<World>>();
+        folderIsBack
+                .thenRun(() -> scheduler.runSync(() -> worldFactory.loadWorld(row).whenComplete((world, failure) ->
+                        opened.complete(failure == null ? world : Optional.empty()))))
+                .exceptionally(ex -> {
+                    logger.error("The old folder of world '{}' cannot be moved back: {}", row.getIdentifier(),
+                            rootMessage(ex));
+                    opened.complete(Optional.empty());
+                    return null;
+                });
+        return opened;
+    }
+
+    private @NotNull CompletableFuture<Boolean> finishReset(@NotNull MVWorld world) {
+        logger.info("The server stopped while world '{}' was reset - finishing the reset", world.getIdentifier());
+        return cascadeDeletePlots(world.getIdentifier())
+                .thenCompose(plotsPurged -> regenerate(world, false, plotsPurged))
+                .exceptionally(ex -> {
+                    logger.error("Failed to finish the reset of world '{}': {}", world.getIdentifier(), rootMessage(ex));
                     return false;
                 });
     }
 
     /**
-     * Unloads a world and deletes its folder. Extracted from
-     * {@link #resetWorld(String, boolean)} to keep that method within the cognitive
-     * complexity limit.
-     *
-     * @param identifier the world identifier
-     * @return a future completing with {@code true} once the folder is gone
+     * Opens a stored world. A reset that was broken off is finished first, one that failed is taken back, and so is a
+     * deletion that was broken off. Call on the main / global region thread.
      */
-    private @NotNull CompletableFuture<Boolean> unloadAndWipe(@NotNull String identifier) {
-        var unloaded = new CompletableFuture<Optional<Path>>();
-        // fireEvents = false: reset is announced through its own event pair, and the
-        // world is coming straight back, so an unload/load burst would be misleading.
-        scheduler.runSync(() -> {
-            var folder = worldFactory.resolveWorldFolder(identifier);
-            unloaded.complete(worldFactory.unloadWorld(identifier, false, false)
-                    ? Optional.of(folder)
-                    : Optional.empty());
-        });
-        return unloaded.thenCompose(folder -> {
-            if (folder.isEmpty()) {
-                logger.error("Cannot reset '{}': world would not unload", identifier);
-                return CompletableFuture.completedFuture(false);
-            }
-            return worldFactory.deleteWorldFiles(identifier, folder.get());
-        });
+    private @NotNull CompletableFuture<Optional<World>> openRow(@NotNull MVWorld row) {
+        if (worldFactory.isDeletionUnfinished(row.getIdentifier())) {
+            return takeBackDeletion(row);
+        }
+        if (worldFactory.isResetFailed(row.getIdentifier())) {
+            return takeBackReset(row);
+        }
+        return worldFactory.isResetUnfinished(row.getIdentifier())
+                ? finishReset(row).thenApply(done -> worldFactory.getBukkitWorld(row.getIdentifier()))
+                : worldFactory.loadWorld(row);
     }
 
     /**
@@ -665,6 +839,7 @@ public class MultiverseService implements MultiverseProvider {
             }
             var world = opened.get();
             worldFactory.cacheWorld(mvWorld);
+            storeGridInUse(mvWorld);
             // The row survived the reset, so its gamerules, time, weather and
             // difficulty have to be reapplied to the freshly generated world.
             worldFactory.applyWorldSettings(world, mvWorld);
@@ -675,12 +850,26 @@ public class MultiverseService implements MultiverseProvider {
             logger.info("Reset world '{}' ({} plot(s) purged)", mvWorld.getIdentifier(), plotsPurged);
             Bukkit.getPluginManager().callEvent(
                     new MVWorldResetCompletedEvent(mvWorld.toSnapshot(), newSeed, plotsPurged));
-            done.complete(true);
+            worldFactory.deleteAside(mvWorld.getIdentifier()).whenComplete((v, failure) -> done.complete(true));
         }).exceptionally(ex -> {
             done.completeExceptionally(ex);
             return null;
         }));
         return done;
+    }
+
+    /** A plot world without its own grid was just made with the one of config.yml, so that is its own now. */
+    private void storeGridInUse(@NotNull MVWorld world) {
+        if (world.getType() != MVWorldType.PLOT
+                || (world.getPlotSizeOverride() != null && world.getRoadWidthOverride() != null)) {
+            return;
+        }
+        var grid = new PlotGrid(worldFactory.effectivePlotSize(world), worldFactory.effectiveRoadWidth(world));
+        worldFactory.useGrid(world, grid);
+        repository.storePlotGrid(world.getIdentifier(), grid).exceptionally(ex -> {
+            logger.error("Failed to store the grid of world '{}'", world.getIdentifier(), ex);
+            return null;
+        });
     }
 
     // ── Clone ───────────────────────────────────────────────────────────────────
@@ -740,6 +929,16 @@ public class MultiverseService implements MultiverseProvider {
             @NotNull MVWorld sourceWorld,
             @NotNull String source,
             @NotNull String target) {
+        if (!worldFactory.isNameAllowed(target)) {
+            return CompletableFuture.completedFuture(Optional.empty());
+        }
+        var ownGrid = worldFactory.plotConfig().worldGrids().get(target);
+        if (sourceWorld.getType() == MVWorldType.PLOT && ownGrid != null && !ownGrid.equals(new PlotGrid(
+                worldFactory.effectivePlotSize(sourceWorld), worldFactory.effectiveRoadWidth(sourceWorld)))) {
+            logger.warn("Cannot clone '{}' to '{}': plot-world.worlds.{} in config.yml holds other numbers than the copy "
+                    + "would have", source, target, target);
+            return CompletableFuture.completedFuture(Optional.empty());
+        }
         return worldExists(target).thenCompose(exists -> {
             if (Boolean.TRUE.equals(exists) || Bukkit.getWorld(target) != null) {
                 logger.warn("Cannot clone to '{}': a world with that name already exists", target);
@@ -776,7 +975,13 @@ public class MultiverseService implements MultiverseProvider {
             @NotNull final String source,
             @NotNull final String target) {
         var plan = new CompletableFuture<Optional<ClonePlan>>();
-        scheduler.runSync(() -> plan.complete(prepareClone(source, target)));
+        scheduler.runSync(() -> {
+            try {
+                plan.complete(prepareClone(source, target));
+            } catch (RuntimeException e) {
+                plan.completeExceptionally(e);
+            }
+        });
         return plan
                 .thenCompose(prepared -> prepared.isEmpty()
                         ? CompletableFuture.completedFuture(Optional.<MVWorldSnapshot>empty())
@@ -801,6 +1006,7 @@ public class MultiverseService implements MultiverseProvider {
      * @return the plan, or empty when the source cannot be taken offline
      */
     private @NotNull Optional<ClonePlan> prepareClone(@NotNull String source, @NotNull String target) {
+        worldFactory.retireLeftovers(target);
         var sourceFolder = worldFactory.resolveWorldFolder(source);
         var targetFolder = worldFactory.resolveWorldFolder(target);
         var live = Bukkit.getWorld(source);
@@ -889,7 +1095,7 @@ public class MultiverseService implements MultiverseProvider {
                 if (Boolean.TRUE.equals(ok)) {
                     return CompletableFuture.completedFuture(Optional.of(persisted.toSnapshot()));
                 }
-                return deleteWorldNow(target).thenApply(cleaned -> Optional.<MVWorldSnapshot>empty());
+                return startDeletion(target, null).thenApply(cleaned -> Optional.<MVWorldSnapshot>empty());
             });
         });
     }
@@ -955,10 +1161,10 @@ public class MultiverseService implements MultiverseProvider {
     }
 
     /**
-     * Returns all managed worlds from the cache.
+     * Returns all managed worlds, also those that are not open.
      */
     public @NotNull Collection<MVWorld> getAllWorldEntities() {
-        return worldFactory.getAllCachedWorlds();
+        return worldFactory.getKnownWorlds();
     }
 
     /**
@@ -1323,6 +1529,11 @@ public class MultiverseService implements MultiverseProvider {
         this.plotService = plotService;
     }
 
+    /** Wires the survey that reads the grid of plot worlds which are taken over from disk. */
+    public void attachGridSurvey(@NotNull PlotGridSurvey gridSurvey) {
+        this.gridSurvey = gridSurvey;
+    }
+
     /**
      * Detects and adopts companion worlds that were created at runtime but are not
      * yet tracked by JExMultiverse. This runs on server startup after loading all
@@ -1532,7 +1743,7 @@ public class MultiverseService implements MultiverseProvider {
             return adoptLoadedWorld(liveWorld, type);
         }
 
-        return createOrOpenWorld(name, environment, type, null, null, null).thenApply(opt ->
+        return createOrOpenWorld(name, environment, type, null, null, null, true).thenApply(opt ->
                 opt.map(MVWorld::toSnapshot));
     }
 
@@ -1551,7 +1762,9 @@ public class MultiverseService implements MultiverseProvider {
             }
 
             // World not in database - create new record
+            worldFactory.retireLeftovers(worldName);
             final var spawn = worldFactory.getDefaultSpawnForType(bukkitWorld, type);
+            final var grid = type == MVWorldType.PLOT ? worldFactory.plotConfig().worldGrids().get(worldName) : null;
             final var mvWorld = MVWorld.builder()
                     .identifier(worldName)
                     .type(type)
@@ -1559,14 +1772,18 @@ public class MultiverseService implements MultiverseProvider {
                     .spawnLocation(spawn)
                     .globalizedSpawn(false)
                     .pvpEnabled(true)
+                    .plotSizeOverride(grid != null ? grid.plotSize() : null)
+                    .roadWidthOverride(grid != null ? grid.roadWidth() : null)
                     .build();
 
             final var future = new CompletableFuture<Optional<MVWorldSnapshot>>();
-            repository.saveWorld(mvWorld).thenAccept(saved -> {
+            repository.saveWorld(mvWorld).thenCompose(saved -> {
                 worldFactory.cacheWorld(saved);
-                logger.info("[worlds] adopted runtime-loaded world '{}' into JExMultiverse", worldName);
-                EventDispatch.fire(new MVWorldCreatedEvent(saved.toSnapshot()), scheduler);
-                future.complete(Optional.of(saved.toSnapshot()));
+                return surveyGrid(saved).thenRun(() -> {
+                    logger.info("[worlds] adopted runtime-loaded world '{}' into JExMultiverse", worldName);
+                    EventDispatch.fire(new MVWorldCreatedEvent(saved.toSnapshot()), scheduler);
+                    future.complete(Optional.of(saved.toSnapshot()));
+                });
             }).exceptionally(ex -> {
                 // Persist failure is non-fatal here: the world IS loaded,
                 // and a subsequent ensureWorld will see Bukkit.getWorld(name)

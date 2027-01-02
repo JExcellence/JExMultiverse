@@ -14,6 +14,7 @@ import de.jexcellence.multiverse.api.event.MVWorldUnloadedEvent;
 import de.jexcellence.multiverse.database.repository.MVWorldRepository;
 import de.jexcellence.multiverse.event.EventDispatch;
 import de.jexcellence.multiverse.generator.plot.PlotChunkGenerator;
+import de.jexcellence.multiverse.generator.plot.PlotGrid;
 import de.jexcellence.multiverse.generator.void_world.VoidChunkGenerator;
 import de.jexcellence.multiverse.service.SchematicService;
 import de.jexcellence.multiverse.spi.RuntimeWorldLoader;
@@ -23,6 +24,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.Difficulty;
 import org.bukkit.GameRule;
 import org.bukkit.Location;
+import org.bukkit.NamespacedKey;
 import org.bukkit.World;
 import org.bukkit.WorldCreator;
 import org.bukkit.configuration.file.YamlConfiguration;
@@ -46,6 +48,8 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -59,6 +63,7 @@ import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Factory responsible for creating, loading, caching, unloading, and deleting
@@ -80,11 +85,13 @@ public class WorldFactory {
     private final boolean folia = ServerDetector.detect() instanceof ServerType.Folia;
 
     private final ChunkGenerator voidGenerator;
-    private final ChunkGenerator plotGenerator;
     private final PlotWorldConfig plotConfig;
     private final SchematicService schematics;
 
     private final Map<String, MVWorld> worldCache = new ConcurrentHashMap<>();
+
+    /** Managed worlds that are not open: unloaded ones and those that did not open. Never in the cache as well. */
+    private final Map<String, MVWorld> closedWorlds = new ConcurrentHashMap<>();
 
     /**
      * Files never carried into a cloned world. {@code uid.dat} would duplicate the
@@ -133,6 +140,18 @@ public class WorldFactory {
     /** Generator entry that older versions wrote to bukkit.yml for every world on Folia. */
     private static final String VOID_ENTRY = "JExMultiverse:void";
 
+    /** Note in the folder of a world whose reset failed, see {@link #markResetFailed}. */
+    private static final String RESET_FAILED = "reset-failed";
+
+    /** Endings of a world's folder while the world is reset, when that is done, and while it is deleted. */
+    private static final String RESET_ASIDE = ".reset-aside";
+    private static final String RESET_DONE = ".reset-done";
+    private static final String DELETE_ASIDE = ".delete-aside";
+    private static final List<String> ASIDE_ENDINGS = List.of(DELETE_ASIDE, RESET_ASIDE, RESET_DONE);
+
+    /** Names a new world can have: one folder, on every system, that is not the one around it. */
+    private static final Pattern SAFE_NAME = Pattern.compile("[A-Za-z0-9_-][A-Za-z0-9_ .-]{0,62}[A-Za-z0-9_-]|[A-Za-z0-9_-]");
+
     private static final int DELETE_ATTEMPTS = 3;
     private static final long DELETE_RETRY_DELAY_MS = 1_000L;
 
@@ -150,14 +169,6 @@ public class WorldFactory {
         this.voidGenerator = new VoidChunkGenerator();
         this.plotConfig = PlotWorldConfig.load(plugin.getDataFolder(), problem -> logger.warn("Config: {}", problem));
         this.schematics = new SchematicService(plugin, logger, plotConfig);
-        this.plotGenerator = new PlotChunkGenerator(
-                new PlotChunkGenerator.Dimensions(plotConfig.plotSize(), plotConfig.roadWidth(),
-                        plotConfig.plotHeight(), plotConfig.wallHeight()),
-                plotConfig.roadMaterial(),
-                plotConfig.wallMaterialUnclaimed(),
-                plotConfig.layers(),
-                plotConfig.decor(),
-                null, null);
         logger.info("Plot generator: plot={}, road={}, height={}, road={}, wall={}, layers={}",
                 plotConfig.plotSize(), plotConfig.roadWidth(), plotConfig.plotHeight(),
                 plotConfig.roadMaterial(), plotConfig.wallMaterial(), plotConfig.layers().size());
@@ -289,9 +300,47 @@ public class WorldFactory {
         return true;
     }
 
+    /**
+     * Whether a new world can have this name. Names like {@code ..} or {@code a/b} would put it around or inside
+     * other worlds, and deleting it would delete those too. Logs the refusal.
+     */
+    public boolean isNameAllowed(@NotNull String name) {
+        if (SAFE_NAME.matcher(name).matches()
+                && ASIDE_ENDINGS.stream().noneMatch(name.toLowerCase(Locale.ROOT)::endsWith)) {
+            var other = getKnownWorlds().stream().map(MVWorld::getIdentifier)
+                    .filter(known -> !known.equals(name) && keyOf(known).equals(keyOf(name))).findFirst();
+            other.ifPresent(known -> logger.warn("'{}' cannot be the name of a world: the server keeps it in the same "
+                    + "folder as '{}'", name, known));
+            return other.isEmpty();
+        }
+        logger.warn("'{}' cannot be the name of a world. Use up to 64 letters, digits, spaces, '_', '-' and '.', "
+                + "with no space or dot at the start or end", name);
+        return false;
+    }
+
+    /**
+     * Whether a folder on disk holds a world of this name, apart from the leftover of an older version on Folia.
+     * Call on the main / global region thread.
+     */
+    public boolean isOnDisk(@NotNull String name) {
+        return looksLikeWorldFolder(resolveWorldFolder(name)) || (hasLevelData(name) && !(folia && isLeftover(name)));
+    }
+
     /** Whether a folder with a {@code level.dat} lies where the server looks for worlds of older versions. */
     public boolean hasLevelData(@NotNull String name) {
         return Files.isRegularFile(legacyFolder(name).resolve(LEVEL_DAT));
+    }
+
+    /**
+     * Whether a managed world is neither open nor on disk. The server would answer that with a new, empty world. The
+     * empty folder of a disk that is not mounted counts as missing. Call on the main / global region thread.
+     */
+    public boolean isFolderMissing(@NotNull String name) {
+        return isNotOnDisk(name) && !isForeign(name);
+    }
+
+    private boolean isNotOnDisk(@NotNull String name) {
+        return Bukkit.getWorld(name) == null && !looksLikeWorldFolder(resolveWorldFolder(name)) && !hasLevelData(name);
     }
 
     /**
@@ -511,8 +560,7 @@ public class WorldFactory {
     /**
      * Returns a chunk generator for the given world type, applying optional
      * per-world plot overrides + schematic. For non-PLOT types the overrides
-     * are ignored. The shared no-override no-schematic plot generator is
-     * reused as a fast path when none of the params are set.
+     * are ignored. Every world gets its own plot generator, see {@link #useGrid}.
      */
     public @Nullable ChunkGenerator getGeneratorForType(@NotNull MVWorldType type,
                                                          @Nullable Integer plotSizeOverride,
@@ -521,10 +569,6 @@ public class WorldFactory {
         return switch (type) {
             case VOID -> voidGenerator;
             case PLOT -> {
-                if (plotSizeOverride == null && roadWidthOverride == null
-                        && (schematicName == null || schematicName.isBlank())) {
-                    yield plotGenerator;
-                }
                 int ps = plotSizeOverride != null ? plotSizeOverride : plotConfig.plotSize();
                 int rw = roadWidthOverride != null ? roadWidthOverride : plotConfig.roadWidth();
                 yield new PlotChunkGenerator(
@@ -578,7 +622,8 @@ public class WorldFactory {
      * @return a future that completes when all worlds are loaded and adopted
      */
     public @NotNull CompletableFuture<Void> loadAllWorlds() {
-        return repository.findAllAsync().thenCompose(worlds -> {
+        return repository.findAllAsync().thenCompose(worlds -> CompletableFuture.allOf(worlds.stream()
+                .map(this::storeOwnGrid).toArray(CompletableFuture[]::new)).thenApply(v -> worlds)).thenCompose(worlds -> {
             if (worlds.isEmpty()) {
                 logger.info("No persisted worlds to load");
                 return CompletableFuture.completedFuture(null);
@@ -603,15 +648,46 @@ public class WorldFactory {
                 futures.add(f);
             }
             return CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]))
-                    .thenRun(() -> logger.info("All {} world(s) loaded and cached", worlds.size()));
+                    .thenRun(() -> logger.info("{} of {} world(s) loaded and cached",
+                            worlds.stream().filter(world -> isWorldLoaded(world.getIdentifier())).count(), worlds.size()));
         }).exceptionally(ex -> {
             logger.error("Failed to load worlds from database", ex);
             return null;
         });
     }
 
+    /** Stores the grids that the owner set in config.yml for single worlds. They win over stored ones. */
+    private @NotNull CompletableFuture<Void> storeOwnGrid(@NotNull MVWorld world) {
+        var grid = plotConfig.worldGrids().get(world.getIdentifier());
+        if (grid == null || world.getType() != MVWorldType.PLOT
+                || grid.equals(new PlotGrid(effectivePlotSize(world), effectiveRoadWidth(world)))
+                && world.getPlotSizeOverride() != null && world.getRoadWidthOverride() != null) {
+            return CompletableFuture.completedFuture(null);
+        }
+        world.setPlotSizeOverride(grid.plotSize());
+        world.setRoadWidthOverride(grid.roadWidth());
+        logger.info("World '{}' gets plot size {} and road width {} from plot-world.worlds in config.yml",
+                world.getIdentifier(), grid.plotSize(), grid.roadWidth());
+        return repository.storePlotGrid(world.getIdentifier(), grid).exceptionally(ex -> {
+            logger.error("Failed to store the grid of world '{}'", world.getIdentifier(), ex);
+            return null;
+        });
+    }
+
+    /** Gives an open plot world its grid, for its plots as well as for chunks made from now on. */
+    public void useGrid(@NotNull MVWorld world, @NotNull PlotGrid grid) {
+        world.setPlotSizeOverride(grid.plotSize());
+        world.setRoadWidthOverride(grid.roadWidth());
+        var live = Bukkit.getWorld(world.getIdentifier());
+        if (live != null && live.getGenerator() instanceof PlotChunkGenerator old
+                && getGeneratorForType(MVWorldType.PLOT, grid.plotSize(), grid.roadWidth(), world.getSchematicName())
+                        instanceof PlotChunkGenerator current) {
+            old.replaceWith(current);
+        }
+    }
+
     /**
-     * Loads a single MVWorld into Bukkit, creating the world if it does not exist. Call on the
+     * Loads a single MVWorld into Bukkit. A world without its folder is not created again. Call on the
      * main / global region thread; the future completes there, on Paper before this returns.
      *
      * @param mvWorld the world entity to load
@@ -634,6 +710,21 @@ public class WorldFactory {
             return CompletableFuture.completedFuture(Optional.of(existing));
         }
 
+        closedWorlds.put(mvWorld.getIdentifier(), mvWorld);
+        if (isResetUnfinished(mvWorld.getIdentifier()) || isDeletionUnfinished(mvWorld.getIdentifier())) {
+            return CompletableFuture.completedFuture(Optional.empty());
+        }
+        if (isNotOnDisk(mvWorld.getIdentifier()) && !isFolderMissing(mvWorld.getIdentifier())) {
+            logger.info("World '{}' belongs to another plugin, which opens it", mvWorld.getIdentifier());
+            return CompletableFuture.completedFuture(Optional.empty());
+        }
+        if (isFolderMissing(mvWorld.getIdentifier())) {
+            logger.error("World '{}' is not opened because its folder {} is missing. Nothing was created, its settings "
+                            + "and plots are kept. Put the folder back and use '/mv load {}', or give the world up "
+                            + "with '/mv delete {}'", mvWorld.getIdentifier(),
+                    resolveWorldFolder(mvWorld.getIdentifier()), mvWorld.getIdentifier(), mvWorld.getIdentifier());
+            return CompletableFuture.completedFuture(Optional.empty());
+        }
         if (EventDispatch.fireSync(new MVWorldLoadEvent(mvWorld.toSnapshot()))) {
             logger.debug("Load of world '{}' cancelled by a listener", mvWorld.getIdentifier());
             return CompletableFuture.completedFuture(Optional.empty());
@@ -707,11 +798,8 @@ public class WorldFactory {
     /**
      * Unloads a world, optionally without raising the unload events.
      *
-     * <p>Deletion passes {@code fireEvents = false}. By the time the delete flow
-     * reaches the unload the database row is already gone, so honouring a cancelled
-     * {@link MVWorldUnloadEvent} there would leave the world half-deleted. Deletion
-     * is vetoed through {@code MVWorldDeleteEvent} instead, and reported through
-     * {@code MVWorldDeletedEvent}.
+     * <p>Deletion passes {@code fireEvents = false}. It is vetoed through
+     * {@code MVWorldDeleteEvent} instead, and reported through {@code MVWorldDeletedEvent}.
      *
      * @param identifier the world identifier
      * @param save       whether to save chunks before unloading
@@ -721,7 +809,7 @@ public class WorldFactory {
     public boolean unloadWorld(@NotNull String identifier, boolean save, boolean fireEvents) {
         var world = Bukkit.getWorld(identifier);
         if (world == null) {
-            invalidateCache(identifier);
+            markClosed(identifier);
             return true;
         }
         if (refusesUnload(identifier)) {
@@ -744,7 +832,7 @@ public class WorldFactory {
 
         var success = unloadBukkitWorld(world, save);
         if (success) {
-            invalidateCache(identifier);
+            markClosed(identifier);
             logger.info("Unloaded world '{}'", identifier);
             if (fireEvents) {
                 EventDispatch.fire(new MVWorldUnloadedEvent(identifier, snapshot, save), scheduler);
@@ -753,6 +841,13 @@ public class WorldFactory {
             logger.warn("Failed to unload world '{}'", identifier);
         }
         return success;
+    }
+
+    private void markClosed(@NotNull String identifier) {
+        var row = worldCache.remove(identifier);
+        if (row != null) {
+            closedWorlds.put(identifier, row);
+        }
     }
 
     /** Where players of a closing world go: the server's spawn, the default world only without one. */
@@ -1009,7 +1104,8 @@ public class WorldFactory {
      * is derived from the primary world's layout: its parent is {@code <level>/dimensions/minecraft}
      * on 26.x, where {@link WorldCreator} places every world keyed {@code minecraft:<name>},
      * and the world container on older builds. Deriving both the copy target and the delete
-     * target from here is what keeps them identical to the folder the server loads.
+     * target from here is what keeps them identical to the folder the server loads. 26.x names
+     * the folder after the world's key, which is lower case and has no spaces.
      *
      * <p>Call on the main / global region thread.
      *
@@ -1028,7 +1124,42 @@ public class WorldFactory {
         if (parent == null) {
             parent = Bukkit.getWorldContainer().toPath().toAbsolutePath().normalize();
         }
-        return parent.resolve(name);
+        return parent.resolve(isKeyed(parent) ? keyOf(name) : name);
+    }
+
+    /** Whether the folder is the one where 26.x keeps its worlds, named after their keys. */
+    private static boolean isKeyed(@NotNull Path parent) {
+        return NamespacedKey.MINECRAFT.equals(String.valueOf(parent.getFileName())) && parent.getParent() != null
+                && "dimensions".equals(String.valueOf(parent.getParent().getFileName()));
+    }
+
+    /** The key the server gives a world: lower case, without spaces, and its own ones for the main world's nether and end. */
+    private static @NotNull String keyOf(@NotNull String name) {
+        try {
+            return new WorldCreator(name).key().getKey();
+        } catch (IllegalArgumentException e) {
+            return name;
+        }
+    }
+
+    /**
+     * Whether another plugin keeps the world under its own namespace, such as {@code lumen:island}. Only that plugin
+     * can open it. Call on the main / global region thread.
+     */
+    private boolean isForeign(@NotNull String name) {
+        var minecraft = Bukkit.getWorlds().getFirst().getWorldPath().toAbsolutePath().normalize().getParent();
+        if (minecraft == null || !NamespacedKey.MINECRAFT.equals(String.valueOf(minecraft.getFileName()))) {
+            return false;
+        }
+        try (var namespaces = Files.list(minecraft.getParent())) {
+            return namespaces.filter(namespace -> !namespace.equals(minecraft))
+                    .flatMap(namespace -> Stream.of(namespace.resolve(keyOf(name)),
+                            namespace.resolve(keyOf(name).replaceFirst("^" + Pattern.quote(namespace.getFileName() + "_"), ""))))
+                    .anyMatch(WorldFactory::looksLikeWorldFolder);
+        } catch (IOException e) {
+            logger.warn("Cannot list the worlds of other plugins: {}", e.getMessage());
+            return false;
+        }
     }
 
     /**
@@ -1139,31 +1270,264 @@ public class WorldFactory {
      * @return a future completing with {@code true} once the folder is gone
      */
     public @NotNull CompletableFuture<Boolean> deleteWorldFiles(@NotNull String worldName, @NotNull Path folder) {
+        var result = deleteFolder(worldName, folder);
+        for (var ending : ASIDE_ENDINGS) {
+            var aside = besides(folder, ending);
+            if (Files.exists(aside) && !isManagedFolder(aside)) {
+                result = result.thenCombine(deleteAttempt(worldName, aside, 1), Boolean::logicalAnd);
+            }
+        }
+        return result;
+    }
+
+    private @NotNull CompletableFuture<Boolean> deleteFolder(@NotNull String worldName, @NotNull Path folder) {
         if (!Files.exists(folder)) {
             logger.debug("World folder {} does not exist, nothing to delete", folder);
             return CompletableFuture.completedFuture(true);
         }
-        var fileName = folder.getFileName();
-        if (fileName == null || !fileName.toString().equalsIgnoreCase(worldName) || !looksLikeWorldFolder(folder)) {
-            logger.warn("Refusing to delete {} for world '{}': not a world folder of that name", folder, worldName);
+        if (isEmptyFolder(folder)) {
+            logger.info("World folder {} is empty and stays, for example because a disk is mounted there", folder);
+            return CompletableFuture.completedFuture(true);
+        }
+        if (!isOwnFolder(worldName, folder)) {
             return CompletableFuture.completedFuture(false);
         }
         return deleteAttempt(worldName, folder, 1);
     }
 
+    /**
+     * Whether the folder can go with the world: it is gone or empty, or it is the world's own folder. Logs the
+     * refusal. Ask this before anything of the world is deleted.
+     */
+    public boolean mayDelete(@NotNull String worldName, @NotNull Path folder) {
+        return !Files.exists(folder) || isEmptyFolder(folder) || isOwnFolder(worldName, folder);
+    }
+
+    private boolean isOwnFolder(@NotNull String worldName, @NotNull Path folder) {
+        var fileName = folder.getFileName();
+        if (fileName == null || !folder.equals(folder.normalize()) || !looksLikeWorldFolder(folder)
+                || !(fileName.toString().equalsIgnoreCase(worldName)
+                || fileName.toString().equals(worldName.toLowerCase(Locale.ROOT).replace(' ', '_')))) {
+            logger.warn("Refusing to delete {} for world '{}': not a world folder of that name", folder, worldName);
+            return false;
+        }
+        var other = getKnownWorlds().stream().map(MVWorld::getIdentifier)
+                .filter(known -> !known.equals(worldName) && resolveWorldFolder(known).equals(folder)).findFirst()
+                .orElseGet(() -> otherWorldIn(worldName, folder));
+        if (other != null) {
+            logger.warn("Refusing to delete {} for world '{}': it also belongs to world '{}'", folder, worldName, other);
+        }
+        return other == null;
+    }
+
+    /** Whether a managed world has this very folder as its own, as one with such a name from an older version can. */
+    private boolean isManagedFolder(@NotNull Path folder) {
+        return getKnownWorlds().stream().anyMatch(world -> resolveWorldFolder(world.getIdentifier()).equals(folder));
+    }
+
+    /**
+     * Renames what a deleted world of this name left behind, before a new world takes the name. It would be taken for
+     * the new world's own land otherwise. Call on the main / global region thread.
+     *
+     * @throws UncheckedIOException when a folder cannot be renamed; the new world must not be made then
+     */
+    public void retireLeftovers(@NotNull String name) {
+        ASIDE_ENDINGS.forEach(ending -> retire(besides(resolveWorldFolder(name), ending), name));
+    }
+
+    private void retire(@NotNull Path leftover, @NotNull String name) {
+        if (!Files.exists(leftover) || isManagedFolder(leftover)) {
+            return;
+        }
+        var target = leftover.resolveSibling(leftover.getFileName() + ".unused-" + System.currentTimeMillis());
+        try {
+            Files.move(leftover, target);
+        } catch (IOException e) {
+            throw new UncheckedIOException("cannot rename " + leftover, e);
+        }
+        logger.warn("{} was left from an earlier world '{}'. It is now {} and can be deleted", leftover, name, target);
+    }
+
+    /** The name of another open world whose files lie in the folder, seen through links. */
+    private static @Nullable String otherWorldIn(@NotNull String worldName, @NotNull Path folder) {
+        var own = Bukkit.getWorld(worldName);
+        var root = realPath(folder);
+        return Bukkit.getWorlds().stream()
+                .filter(world -> !world.equals(own) && realPath(world.getWorldPath()).startsWith(root))
+                .map(World::getName).findFirst().orElse(null);
+    }
+
+    private static @NotNull Path realPath(@NotNull Path path) {
+        try {
+            return path.toRealPath();
+        } catch (IOException e) {
+            return path.toAbsolutePath().normalize();
+        }
+    }
+
+    private static @NotNull Path besides(@NotNull Path folder, @NotNull String ending) {
+        return folder.resolveSibling(folder.getFileName() + ending);
+    }
+
+    /** Where the old folder of a world waits while the world is reset. */
+    private static @NotNull Path asideOf(@NotNull Path folder) {
+        return besides(folder, RESET_ASIDE);
+    }
+
+    /**
+     * Whether a reset was broken off: the world has no folder, and its old one lies aside. Call on the main /
+     * global region thread.
+     */
+    public boolean isResetUnfinished(@NotNull String name) {
+        return isNotOnDisk(name) && looksLikeWorldFolder(asideOf(resolveWorldFolder(name)));
+    }
+
+    /**
+     * Whether a deletion was broken off before the row went: the world has no folder, and its own one lies aside.
+     * Call on the main / global region thread.
+     */
+    public boolean isDeletionUnfinished(@NotNull String name) {
+        return isNotOnDisk(name) && looksLikeWorldFolder(besides(resolveWorldFolder(name), DELETE_ASIDE));
+    }
+
+    /** Moves the folder of a reset world aside in one step, so that a stopped server never leaves half a world. */
+    public @NotNull CompletableFuture<Void> moveAside(@NotNull Path folder) {
+        return CompletableFuture.runAsync(() -> {
+            if (Files.exists(asideOf(folder).resolve(RESET_FAILED))) {
+                throw new IllegalStateException(asideOf(folder) + " still holds the world from before a failed reset. "
+                        + "Move it away first");
+            }
+            if (!deleteTree(asideOf(folder))) {
+                throw new IllegalStateException("cannot delete the old folder " + asideOf(folder));
+            }
+            deleteQuietly(folder.resolve(RESET_FAILED));
+        }).thenCompose(v -> move(folder, asideOf(folder), 1));
+    }
+
+    /**
+     * Moves the folder of a world aside before its row is deleted, so that a stopped server never leaves a folder that
+     * a new world of that name would open. A folder that cannot be moved, such as a mounted disk, stays in place.
+     */
+    public @NotNull CompletableFuture<Void> moveAsideForDeletion(@NotNull Path folder) {
+        var aside = besides(folder, DELETE_ASIDE);
+        return CompletableFuture.supplyAsync(() -> looksLikeWorldFolder(folder) && deleteTree(aside))
+                .thenCompose(ready -> ready ? move(folder, aside, 1) : CompletableFuture.completedFuture(null))
+                .exceptionally(ex -> {
+                    logger.info("World folder {} cannot be moved and is deleted where it is ({})", folder, ex.getMessage());
+                    return null;
+                });
+    }
+
+    /** Undoes {@link #moveAsideForDeletion}. */
+    public @NotNull CompletableFuture<Void> putBackDeleted(@NotNull Path folder) {
+        var aside = besides(folder, DELETE_ASIDE);
+        return Files.exists(aside) ? move(aside, folder, 1) : CompletableFuture.completedFuture(null);
+    }
+
+    /** Undoes {@link #moveAside}. */
+    public @NotNull CompletableFuture<Void> putBack(@NotNull Path folder) {
+        return move(asideOf(folder), folder, 1).thenRun(() -> deleteQuietly(folder.resolve(RESET_FAILED)));
+    }
+
+    /**
+     * Notes in the folder set aside that its world is not reset after all, so that the next start gives it back
+     * instead of finishing the reset. Never fails: without the note the owner is told to move the folder.
+     */
+    public @NotNull CompletableFuture<Void> markResetFailed(@NotNull Path folder) {
+        return CompletableFuture.runAsync(() -> {
+            try {
+                Files.writeString(asideOf(folder).resolve(RESET_FAILED), "");
+            } catch (IOException e) {
+                logger.error("The reset failed and {} cannot be marked ({}). If it is still there, rename it to {} before "
+                                + "the next start, which would finish the reset otherwise", asideOf(folder),
+                        e.getMessage(), folder);
+            }
+        });
+    }
+
+    /** Whether the old folder of a world lies aside after a failed reset. Call on the main / global region thread. */
+    public boolean isResetFailed(@NotNull String name) {
+        return isResetUnfinished(name)
+                && Files.exists(asideOf(resolveWorldFolder(name)).resolve(RESET_FAILED));
+    }
+
+    /**
+     * Deletes the old folder of a world whose reset is done. It gets another name first, so that one that cannot be
+     * deleted is never taken for a reset that was broken off. Keeps the folder of a failed reset, and everything while
+     * the world is neither open nor on disk. Call on the main / global region thread.
+     */
+    public @NotNull CompletableFuture<Boolean> deleteAside(@NotNull String name) {
+        var folder = resolveWorldFolder(name);
+        var aside = asideOf(folder);
+        var done = besides(folder, RESET_DONE);
+        if (looksLikeWorldFolder(folder)) {
+            try {
+                retire(besides(folder, DELETE_ASIDE), name);
+            } catch (UncheckedIOException e) {
+                logger.warn("World '{}': {}. Move it away by hand", name, e.getMessage());
+            }
+        }
+        if ((Bukkit.getWorld(name) == null && !looksLikeWorldFolder(folder)) || isManagedFolder(aside) || isManagedFolder(done)
+                || (!Files.exists(aside) && !Files.exists(done))) {
+            return CompletableFuture.completedFuture(true);
+        }
+        if (Files.exists(aside.resolve(RESET_FAILED))) {
+            logger.warn("{} holds world '{}' from before a failed reset and is kept. Move it away or delete it by hand",
+                    aside, name);
+            return CompletableFuture.completedFuture(true);
+        }
+        return CompletableFuture.supplyAsync(() -> deleteTree(done))
+                .thenCompose(gone -> gone && Files.exists(aside) ? move(aside, done, 1)
+                        : CompletableFuture.completedFuture(null))
+                .thenCompose(v -> Files.exists(done) ? deleteAttempt(name, done, 1)
+                        : CompletableFuture.completedFuture(true))
+                .exceptionally(ex -> {
+                    logger.warn("The old folder {} of world '{}' cannot be deleted: {}", aside, name, ex.getMessage());
+                    return false;
+                });
+    }
+
+    /** Windows can keep region files locked for a moment after an unload, so a move is tried again. */
+    private @NotNull CompletableFuture<Void> move(@NotNull Path from, @NotNull Path to, int attempt) {
+        return CompletableFuture.runAsync(() -> {
+            try {
+                Files.move(from, to);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }, executorFor(attempt)).exceptionallyCompose(ex -> attempt < DELETE_ATTEMPTS
+                ? move(from, to, attempt + 1)
+                : CompletableFuture.failedFuture(ex));
+    }
+
+    private static @NotNull Executor executorFor(int attempt) {
+        return attempt == 1
+                ? ForkJoinPool.commonPool()
+                : CompletableFuture.delayedExecutor(DELETE_RETRY_DELAY_MS, TimeUnit.MILLISECONDS);
+    }
+
+    /** Whether the folder exists and nothing but folders lies in it. One that cannot be read counts as used. */
+    private static boolean isEmptyFolder(@NotNull Path folder) {
+        if (!Files.isDirectory(folder)) {
+            return false;
+        }
+        try (var entries = Files.walk(folder, FileVisitOption.FOLLOW_LINKS)) {
+            return entries.allMatch(Files::isDirectory);
+        } catch (IOException | UncheckedIOException e) {
+            return false;
+        }
+    }
+
+    /** Folders without a single file, such as the place of a disk that is not mounted, are no world. */
     private static boolean looksLikeWorldFolder(@NotNull Path folder) {
-        return Files.isDirectory(folder.resolve("region"))
-                || Files.isDirectory(folder.resolve("data"))
-                || Files.isRegularFile(folder.resolve("level.dat"));
+        return Files.isRegularFile(folder.resolve(LEVEL_DAT)) || (!isEmptyFolder(folder)
+                && (Files.isDirectory(folder.resolve("region")) || Files.isDirectory(folder.resolve("data"))));
     }
 
     private @NotNull CompletableFuture<Boolean> deleteAttempt(@NotNull String worldName,
                                                               @NotNull Path folder,
                                                               int attempt) {
-        Executor executor = attempt == 1
-                ? ForkJoinPool.commonPool()
-                : CompletableFuture.delayedExecutor(DELETE_RETRY_DELAY_MS, TimeUnit.MILLISECONDS);
-        return CompletableFuture.supplyAsync(() -> deleteTree(folder), executor).thenCompose(done -> {
+        return CompletableFuture.supplyAsync(() -> deleteTree(folder), executorFor(attempt)).thenCompose(done -> {
             if (Boolean.TRUE.equals(done)) {
                 logger.info("Deleted world folder {} of '{}'", folder, worldName);
                 return CompletableFuture.completedFuture(true);
@@ -1215,21 +1579,52 @@ public class WorldFactory {
         return Optional.ofNullable(worldCache.get(identifier));
     }
 
+    /** Takes up every managed world that another plugin has opened while this one was starting. */
+    public void takeUpOpenWorlds() {
+        Bukkit.getWorlds().forEach(this::worldOpened);
+    }
+
+    /** Takes up a managed world that another plugin has opened. */
+    public void worldOpened(@NotNull World world) {
+        var row = closedWorlds.get(world.getName());
+        if (row != null) {
+            cacheWorld(row);
+        }
+    }
+
+    /** Returns a managed world by its identifier, whether it is open or not. */
+    public @NotNull Optional<MVWorld> getKnownWorld(@NotNull String identifier) {
+        return getCachedWorld(identifier).or(() -> Optional.ofNullable(closedWorlds.get(identifier)));
+    }
+
+    /** Returns all managed worlds, also those that are not open. */
+    public @NotNull Collection<MVWorld> getKnownWorlds() {
+        var known = new HashMap<>(closedWorlds);
+        known.putAll(worldCache);
+        return known.values();
+    }
+
     /**
-     * Adds or replaces a world in the cache.
+     * Adds or replaces a world in the cache. A world that is known as closed stays closed until it is open.
      *
      * @param world the world to cache
      */
     public void cacheWorld(@NotNull MVWorld world) {
+        if (Bukkit.getWorld(world.getIdentifier()) == null
+                && closedWorlds.replace(world.getIdentifier(), world) != null) {
+            return;
+        }
+        closedWorlds.remove(world.getIdentifier());
         worldCache.put(world.getIdentifier(), world);
     }
 
     /**
-     * Removes a world from the cache.
+     * Forgets a world that is no longer managed.
      *
      * @param identifier the world name
      */
     public void invalidateCache(@NotNull String identifier) {
+        closedWorlds.remove(identifier);
         worldCache.remove(identifier);
     }
 
@@ -1248,9 +1643,7 @@ public class WorldFactory {
     public @NotNull CompletableFuture<Void> refreshCache() {
         return repository.findAllAsync().thenAccept(worlds -> {
             worldCache.clear();
-            for (var world : worlds) {
-                worldCache.put(world.getIdentifier(), world);
-            }
+            worlds.forEach(this::cacheWorld);
             logger.info("Refreshed world cache ({} entries)", worlds.size());
         }).exceptionally(ex -> {
             logger.error("Failed to refresh world cache", ex);

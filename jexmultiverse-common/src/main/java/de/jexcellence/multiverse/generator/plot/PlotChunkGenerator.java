@@ -40,6 +40,7 @@ public class PlotChunkGenerator extends ChunkGenerator {
     private final int floorY;
     private final SchematicService schematics;
     private final String schematicName;
+    private volatile @Nullable PlotChunkGenerator replacement;
 
     /**
      * The grid measurements of a plot world, in blocks.
@@ -96,8 +97,23 @@ public class PlotChunkGenerator extends ChunkGenerator {
         this.schematicName = schematicName;
     }
 
+    /** Lets another generator make all further chunks. The server keeps the generator a world was opened with. */
+    public void replaceWith(@NotNull PlotChunkGenerator other) {
+        replacement = other;
+    }
+
+    private int currentInterval() {
+        var replaced = replacement;
+        return replaced == null ? totalInterval : replaced.totalInterval;
+    }
+
     @Override
     public void generateSurface(@NotNull WorldInfo worldInfo, @NotNull Random random, int chunkX, int chunkZ, @NotNull ChunkData chunkData) {
+        var replaced = replacement;
+        if (replaced != null) {
+            replaced.generateSurface(worldInfo, random, chunkX, chunkZ, chunkData);
+            return;
+        }
         int startX = chunkX << 4;
         int startZ = chunkZ << 4;
 
@@ -286,7 +302,7 @@ public class PlotChunkGenerator extends ChunkGenerator {
         populators.add(new PlotBlockPopulator(plotSize, roadWidth, plotHeight, wallMaterial));
         if (schematics != null && schematicName != null && !schematicName.isBlank()) {
             populators.add(new PlotSchematicPopulator(
-                    schematics, schematicName, plotSize, roadWidth, plotHeight));
+                    schematics, schematicName, this::currentInterval, plotHeight));
         }
         return populators;
     }

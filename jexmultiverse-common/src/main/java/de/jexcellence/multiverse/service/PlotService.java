@@ -17,6 +17,7 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.World;
+import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -262,6 +263,51 @@ public class PlotService {
     public boolean isPlotWorld(@NotNull Location location) {
         var world = location.getWorld();
         return world != null && multiverseService.isPlotWorld(world.getName());
+    }
+
+    /** Whether explosions must leave the blocks at the location alone: on roads, and on plots that do not allow them. */
+    public boolean isSafeFromExplosions(@NotNull Location location) {
+        return getPlotAt(location).map(plot -> !getFlag(plot, PlotFlag.EXPLOSION))
+                .orElseGet(() -> multiverseService.isRoadOrBorder(location));
+    }
+
+    /**
+     * Whether a block belongs to what this plugin lays on roads: the road itself and the plot borders on it. The
+     * strip between merged plots, once it is plot ground, and everything above the borders do not belong to it.
+     */
+    public boolean isRoadStructure(@NotNull Block block) {
+        var location = block.getLocation();
+        var config = worldFactory.plotConfig();
+        int top = config.plotHeight() + config.wallHeight();
+        return isPlotWorld(location) && (block.getY() <= top
+                || (block.getY() == top + 1 && block.getType() == config.decor().cornerLight()))
+                && multiverseService.isRoadOrBorder(location) && !(isMergedStrip(location) && !config.roadSurfaces()
+                        .contains(block.getWorld().getType(block.getX(), config.plotHeight(), block.getZ())));
+    }
+
+    /**
+     * Whether exactly one of two neighbouring blocks is on or above a road. What moves from one to the other leaves its
+     * plot, at any height. The strip between merged plots counts as plot.
+     */
+    public boolean crossesRoadEdge(@NotNull Block from, @NotNull Block to) {
+        var start = from.getLocation();
+        return isPlotWorld(start) && isOpenRoad(start) != isOpenRoad(to.getLocation());
+    }
+
+    private boolean isOpenRoad(@NotNull Location location) {
+        return multiverseService.isRoadOrBorder(location) && !isMergedStrip(location);
+    }
+
+    private boolean isMergedStrip(@NotNull Location location) {
+        int road = worldFactory.getCachedWorld(location.getWorld().getName())
+                .map(worldFactory::effectiveRoadWidth).orElse(0);
+        return joinsGroup(location, road, 0) || joinsGroup(location, 0, road);
+    }
+
+    private boolean joinsGroup(@NotNull Location location, int dx, int dz) {
+        var before = getPlotAt(location.clone().subtract(dx, 0, dz)).map(Plot::getMergedGroupIdString);
+        return before.isPresent()
+                && before.equals(getPlotAt(location.clone().add(dx, 0, dz)).map(Plot::getMergedGroupIdString));
     }
 
     /**
@@ -579,10 +625,7 @@ public class PlotService {
      * the plot itself - and removes the plot from the in-memory caches.
      * Does NOT touch the world (no wall repaint).
      *
-     * <p>Used as the shared core for {@link #unclaim(Plot)} (which adds wall
-     * ops) and {@link #deletePlotsInWorld(String)} (which runs while the
-     * world is in the process of being deleted, so wall ops would target a
-     * world about to vanish).
+     * <p>The core of {@link #unclaim(Plot)}, which adds the wall ops.
      */
     private @NotNull CompletableFuture<Boolean> purgePlotRows(@NotNull Plot plot) {
         return members.findByPlotAsync(plot.getId()).thenCompose(memberList -> {
@@ -667,27 +710,20 @@ public class PlotService {
     }
 
     /**
-     * Cascade-deletes every plot row for a given world (members + flags
-     * included). Used by {@link MultiverseService#deleteWorld(String)} so
-     * deleting a world doesn't leave orphan plot rows pointing at it.
+     * Deletes every plot row of a given world, members and flags included. When it fails, nothing is deleted
+     * and the plots stay known.
      */
     public @NotNull CompletableFuture<Integer> deletePlotsInWorld(@NotNull String worldName) {
-        var doomed = new ArrayList<Plot>();
-        for (var p : byId.values()) {
-            if (p.getWorldName().equals(worldName)) doomed.add(p);
-        }
-        if (doomed.isEmpty()) return CompletableFuture.completedFuture(0);
+        return plots.deleteInWorld(worldName).thenApply(purged -> {
+            forgetPlotsInWorld(worldName);
+            return purged;
+        });
+    }
 
-        final int purged = doomed.size();
-        logger.info("Cascade-deleting {} plot row(s) for world '{}'", purged, worldName);
-        CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
-        for (var plot : doomed) {
-            // purgePlotRows skips wall ops - the world is about to be deleted or
-            // regenerated, so there's no point trying to repaint anything in it.
-            chain = chain.thenCompose(v -> purgePlotRows(plot).thenApply(ok -> null));
-            uncachePlot(plot);
-        }
-        return chain.thenApply(v -> purged);
+    /** Drops the plots of a world whose rows are gone from the cache. */
+    public void forgetPlotsInWorld(@NotNull String worldName) {
+        byId.values().stream().filter(plot -> plot.getWorldName().equals(worldName)).toList()
+                .forEach(this::uncachePlot);
     }
 
     // ── Merging ─────────────────────────────────────────────────────────────────
@@ -775,7 +811,11 @@ public class PlotService {
         var chain = buildMergeUpdateChain(groupA, groupB, groupId);
 
         return chain.thenApply(v -> {
-            applyMergeVisuals(plot, neighbor);
+            if (alreadyMerged) {
+                applyMergeVisuals(plot, List.of(plot), List.of(neighbor));
+            } else {
+                applyMergeVisuals(plot, groupA, groupB);
+            }
             logger.info("Player {} merged plots {} ↔ {}", actor.getName(),
                     coordOf(plot), coordOf(neighbor));
             return MergeResult.OK;
@@ -808,15 +848,15 @@ public class PlotService {
         return chain;
     }
 
-    private void applyMergeVisuals(@NotNull Plot plot, @NotNull Plot neighbor) {
+    /** Opens every road between the two sides, as two rows of plots can meet along more than one. */
+    private void applyMergeVisuals(@NotNull Plot plot, @NotNull List<Plot> groupA, @NotNull List<Plot> groupB) {
         var bukkitWorld = Bukkit.getWorld(plot.getWorldName());
         var mvWorld = worldFactory.getCachedWorld(plot.getWorldName()).orElse(null);
         if (bukkitWorld == null || mvWorld == null) return;
         int plotSize = worldFactory.effectivePlotSize(mvWorld);
         int roadWidth = worldFactory.effectiveRoadWidth(mvWorld);
-        paint(bukkitWorld, plot, edits ->
-                PlotMergeOps.applyMerge(edits, plot, neighbor, plotSize, roadWidth,
-                        worldFactory.plotConfig()));
+        paint(bukkitWorld, plot, edits -> groupA.forEach(one -> groupB.forEach(other ->
+                PlotMergeOps.applyMerge(edits, one, other, plotSize, roadWidth, worldFactory.plotConfig()))));
     }
 
     /**

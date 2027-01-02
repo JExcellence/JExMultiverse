@@ -10,7 +10,7 @@ import java.util.Map;
 
 /**
  * JExCommand 2.0 argument type resolving raw tokens into {@link MVWorld} entities
- * via the in-memory {@link WorldFactory} cache.
+ * via the worlds the {@link WorldFactory} knows, whether they are open or not.
  *
  * <p>YAML schema uses the id {@code world}:
  * <pre>
@@ -35,14 +35,14 @@ public final class WorldArgumentType {
         return ArgumentType.custom(
                 "world",
                 MVWorld.class,
-                (sender, raw) -> worldFactory.getCachedWorld(raw)
+                (sender, raw) -> worldFactory.getKnownWorld(raw)
                         .map(ArgumentType.ParseResult::ok)
                         .orElseGet(() -> ArgumentType.ParseResult.err(
                                 "multiverse.world_does_not_exist",
                                 Map.of("world_name", raw))),
                 (sender, partial) -> {
                     var lower = partial.toLowerCase(Locale.ROOT);
-                    return worldFactory.getAllCachedWorlds().stream()
+                    return worldFactory.getKnownWorlds().stream()
                             .map(MVWorld::getIdentifier)
                             .filter(id -> id.toLowerCase(Locale.ROOT).startsWith(lower))
                             .sorted()
